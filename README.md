@@ -1,24 +1,28 @@
 # US Panic Index Dashboard
 
-A Python-based composite market stress indicator displayed with a Bloomberg Terminal aesthetic.
+A Python-based composite market stress indicator (0–10) built from **8 cross-asset signals** and displayed with a Bloomberg Terminal aesthetic.
 
-## Overview
+## Overview — Cross-Asset Risk Appetite Model
 
-The **US Panic Index** is a composite indicator (scaled 0–10) built from four market stress components:
-
-| Component | Ticker | What It Measures |
-|---|---|---|
-| Equity Volatility | `^VIX` | Implied volatility of S&P 500 options |
-| Treasury Volatility | `TLT` (derived) | Rolling 20-day std-dev of TLT returns (MOVE proxy) |
-| Credit Stress | `HYG` (inverted) | High-yield corporate bond spreads proxy |
-| Equity Tail Risk | `^SKEW` | CBOE SKEW — tail risk in S&P 500 options |
+| # | Signal | Ticker(s) | Convention |
+|---|--------|-----------|------------|
+| 1 | Equity Volatility | `^VIX` | higher = panic |
+| 2 | Treasury Volatility | `TLT` (20-day rolling vol) | higher = panic |
+| 3 | Equity Tail Risk | `^SKEW` | higher = panic |
+| 4 | HY Credit Stress | `HYG` (inverted) | lower price = panic |
+| 5 | Credit Spreads | `LQD / IEF` ratio | lower = panic |
+| 6 | Forex Risk-On/Off | `AUDJPY=X` | lower = panic |
+| 7 | Equity Beta Appetite | `SPHB / SPLV` ratio | lower = panic |
+| 8 | Growth Expectations | `HG=F / GC=F` (Copper/Gold) | lower = panic |
 
 ## Methodology
 
-1. **Fetch** ~2 years of daily data for each component via `yfinance`.
-2. **Compute** 252-day rolling Z-scores for each series (clipped to ±3).
-3. **Average** the Z-scores into a Composite Stress Score.
-4. **Scale** the composite to a 0–10 range (where 10 = max historical stress).
+1. **Fetch** ~2 years of daily data for all 11 tickers via `yfinance`.
+2. **Derive** 8 component series and compute **60-day rolling Z-scores**.
+3. **Invert** Z-scores where "higher = more panic" so all signals share the same direction.
+4. **Average** the 8 standardised signals into a Composite Stress Score.
+5. **Smooth** with a **10-day EMA** to reduce daily noise.
+6. **Soft-scale** to 0–10: Z=0 → 5.0 (neutral), Z=+2 → 9.0, Z=−2 → 1.0.
 
 ## Installation
 
@@ -32,15 +36,18 @@ pip install -r requirements.txt
 python us_panic_index.py
 ```
 
-This generates `us_panic_index.png` — a Bloomberg-terminal-style chart covering Feb 2025 to Feb 2026.
+Generates `us_panic_index.png` — a Bloomberg-terminal-style chart (Feb 2025 – Feb 2026).
 
-## Output
+## Chart Features
 
-The chart includes:
-- **White line**: US Panic Index (0–10 scale)
+- **White line**: US Panic Index (0–10 scale) with 10-day EMA smoothing
 - **Red horizontal line**: Stress threshold at 9.2
-- **Footer**: Summary statistics (High, Low, Avg., Last, StdDev)
-- **Bloomberg aesthetic**: Black background, monospace date labels, right-side Y-axis
+- **Sentiment label** (top-left):
+  - `EXTREME PANIC` (red) when score > 8.0
+  - `EUPHORIA / GREED` (green) when score < 2.0
+  - `NEUTRAL / STABLE` (white) otherwise
+- **Footer**: High, Low, Avg., Last (with 1-day change), StdDev
+- **Red alert**: "Last" value turns red when above 9.0
 
 ## Requirements
 
