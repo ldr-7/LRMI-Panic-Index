@@ -21,14 +21,18 @@ Components & Weights:
   7. Equity Beta Appetite – SPHB / SPLV ratio (inverted) 5 %   [↓ = panic]
   8. Growth Expectations  – Copper / Gold (inverted)    5 %    [↓ = panic]
 
+  ── 0DTE Gamma Squeeze Multiplier ──
+  9. VIX9D (^VIX9D) vs VIX – if VIX9D > VIX, composite × 1.25
+
 Methodology:
   1. Fetch ~2 years of daily data (21-day rolling window is fast).
   2. Derive 8 component series.
   3. Compute rolling 21-day percentile rank for each (0–10 scale).
   4. Weighted composite: 60 % (VIX+HYG) + 20 % vol + 20 % sentiment.
   5. Non-linear stress amplification: excess above 7.0 scaled by 1.5×.
-  6. 3-day SMA to keep jitter but remove broken-data spikes.
-  7. Render Bloomberg-terminal-style chart with threshold at 9.22.
+  6. 0DTE gamma squeeze: if VIX9D > VIX, composite × 1.25.
+  7. 3-day SMA to keep jitter but remove broken-data spikes.
+  8. Render Bloomberg-terminal-style chart with threshold at 9.22.
 """
 
 import warnings
@@ -50,6 +54,7 @@ import matplotlib.ticker as mticker
 
 TICKERS = {
     "VIX":    "^VIX",
+    "VIX9D":  "^VIX9D",     # 9-day VIX (0DTE gamma squeeze detection)
     "TLT":    "TLT",
     "SKEW":   "^SKEW",
     "HYG":    "HYG",
@@ -95,6 +100,10 @@ WEIGHTS = {
 # Composite above this level has the excess multiplied by 1.5×
 STRESS_KNEE = 7.0
 STRESS_MULT = 1.5
+
+# 0DTE Gamma squeeze: when VIX9D > VIX, short-dated vol is elevated
+# relative to standard VIX → gamma squeeze risk → amplify panic by 1.25×
+GAMMA_SQUEEZE_MULT = 1.25
 
 
 # ── 2. DATA FETCHING ────────────────────────────────────────────────────────
@@ -238,6 +247,23 @@ def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
     # making the line "launch" toward 9.22 faster during stress events.
     excess = (composite - STRESS_KNEE).clip(lower=0)
     composite = composite + excess * (STRESS_MULT - 1.0)
+
+    # ── 0DTE Gamma Squeeze multiplier ──
+    # When VIX9D > VIX, short-dated implied vol exceeds standard 30-day
+    # VIX → elevated 0DTE gamma risk → amplify the panic score by 1.25×.
+    if "VIX" in raw.columns and "VIX9D" in raw.columns:
+        vix   = raw["VIX"]
+        vix9d = raw["VIX9D"]
+        gamma_squeeze = (vix9d > vix).astype(float)
+        # Multiplier: 1.0 on normal days, GAMMA_SQUEEZE_MULT on squeeze days
+        multiplier = 1.0 + gamma_squeeze * (GAMMA_SQUEEZE_MULT - 1.0)
+        composite = composite * multiplier
+        n_squeeze = int(gamma_squeeze.loc[
+            gamma_squeeze.index >= pd.Timestamp(DISPLAY_START)].sum())
+        print(f"    0DTE gamma squeeze days (display window): {n_squeeze}")
+    else:
+        print("    0DTE gamma squeeze: VIX9D not available — skipped")
+
     composite = composite.clip(0, 10)
 
     composite.name = "US Panic Index"
