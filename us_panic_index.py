@@ -12,9 +12,9 @@ Components (equally weighted):
 
 Methodology:
   • Fetch ~2 years of daily data for each ticker.
-  • Compute 252-day rolling Z-scores for each series.
+  • Compute 60-day rolling Z-scores for each series (high sensitivity).
   • Average the Z-scores into a Composite Stress Score.
-  • Min-max scale the composite to a 0–10 range over the full history.
+  • Soft-scale: Z=0 → 5.0, Z=+2 → 9.0, Z=-2 → 1.0 on the Y-axis.
   • Plot the last ~1 year (Feb 2025 → Feb 2026) in Bloomberg style.
 """
 
@@ -41,7 +41,7 @@ TICKERS = {
     "SKEW": "^SKEW",  # tail-risk
 }
 
-ROLLING_WINDOW = 252        # 1-year rolling Z-score window
+ROLLING_WINDOW = 60         # ~3-month rolling Z-score window (high sensitivity)
 TLT_VOL_WINDOW = 20         # 20-day rolling std-dev for MOVE proxy
 LOOKBACK_YEARS = 2          # data fetch window
 
@@ -88,13 +88,16 @@ def fetch_data() -> pd.DataFrame:
 
 def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
     """
-    Build the composite Panic Index (0-10 scale).
+    Build the composite Panic Index using soft scaling.
 
     Steps:
       1. Derive component series (TLT → rolling vol, HYG → inverted).
-      2. Compute 252-day rolling Z-scores.
-      3. Average Z-scores.
-      4. Min-max scale to [0, 10] within the display window.
+      2. Compute 60-day rolling Z-scores (high sensitivity).
+      3. Average Z-scores into a Composite Stress Score.
+      4. Soft-scale:  Z = 0  →  5.0   (neutral)
+                      Z = +2 →  9.0   (high stress)
+                      Z = -2 →  1.0   (low stress)
+         i.e.  panic = 5.0 + 2.0 * z   (linear, no hard clipping)
     """
     components = pd.DataFrame(index=raw.index)
 
@@ -119,8 +122,8 @@ def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
     z_scores = pd.DataFrame(index=components.index)
     for col in components.columns:
         series = components[col].dropna()
-        roll_mean = series.rolling(ROLLING_WINDOW, min_periods=60).mean()
-        roll_std  = series.rolling(ROLLING_WINDOW, min_periods=60).std()
+        roll_mean = series.rolling(ROLLING_WINDOW, min_periods=20).mean()
+        roll_std  = series.rolling(ROLLING_WINDOW, min_periods=20).std()
         z = (series - roll_mean) / roll_std
         z = z.clip(-3, 3)  # standard practice to bound extreme outliers
         z_scores[col] = z
@@ -128,26 +131,11 @@ def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
     # Composite: average of available Z-scores
     composite = z_scores.mean(axis=1)
 
-    # Min-max scale to 0–10 using the display window for scaling
-    # This ensures the full 0-10 range is utilised in the visible chart
-    display_mask = (composite.index >= pd.Timestamp(DISPLAY_START)) & \
-                   (composite.index <= pd.Timestamp(DISPLAY_END))
-    display_composite = composite.loc[display_mask].dropna()
+    # ── Soft scaling ──
+    # Linear map:  Z = 0 → 5.0,  Z = +2 → 9.0,  Z = -2 → 1.0
+    # Formula:  panic = 5.0 + 2.0 * z
+    panic = 5.0 + 2.0 * composite
 
-    if len(display_composite) > 0:
-        c_min = display_composite.min()
-        c_max = display_composite.max()
-    else:
-        c_min = composite.min()
-        c_max = composite.max()
-
-    if c_max == c_min:
-        panic = composite * 0 + 5  # flat fallback
-    else:
-        panic = 10.0 * (composite - c_min) / (c_max - c_min)
-
-    # Clip to 0-10 range
-    panic = panic.clip(0, 10)
     panic.name = "US Panic Index"
     return panic
 
@@ -177,9 +165,9 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
     fig, ax = plt.subplots(figsize=(14, 7.5), facecolor="#000000")
     ax.set_facecolor("#000000")
 
-    # ── Plot the panic line ──
+    # ── Plot the panic line (zorder=5 keeps it above the grid) ──
     ax.plot(series.index, series.values,
-            color="#FFFFFF", linewidth=1.5, solid_capstyle="round")
+            color="#FFFFFF", linewidth=1.5, solid_capstyle="round", zorder=5)
 
     # ── Red stress threshold ──
     ax.axhline(y=STRESS_LEVEL, color="#FF0000", linewidth=1.0, linestyle="-")
@@ -191,7 +179,7 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
     # ── Y-axis (right side, 0.5 increments) ──
     ax.yaxis.set_label_position("right")
     ax.yaxis.tick_right()
-    ax.set_ylim(1.0, 10.0)
+    ax.set_ylim(0.5, 10.0)
     ax.yaxis.set_major_locator(mticker.MultipleLocator(0.5))
     ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f"))
     ax.tick_params(axis="y", colors="#CCCCCC", labelsize=9, direction="in")
@@ -248,11 +236,14 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
                  ha="center", va="center")
 
     # Row 2: stat values underneath the header labels
+    # "Last" value turns red when above 9.0 (Panic alert)
     values = [f"{stat_high:.2f}", f"{stat_low:.2f}", f"{stat_avg:.1f}",
               f"{stat_last:.2f}", f"{stat_std:.0f}"]
     for i, v in enumerate(values):
+        # Index 3 == "Last" column
+        val_color = "#FF0000" if (i == 3 and stat_last > 9.0) else "#CCCCCC"
         fig.text(header_x_start + i * header_spacing, footer_base - row_gap, v,
-                 fontsize=9, color="#CCCCCC", fontfamily="monospace",
+                 fontsize=9, color=val_color, fontfamily="monospace",
                  ha="center", va="center")
 
     plt.subplots_adjust(left=0.05, right=0.94, top=0.90, bottom=0.14)
