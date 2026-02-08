@@ -1,34 +1,35 @@
 #!/usr/bin/env python3
 """
-US Panic Index Dashboard  –  Cross-Asset Risk Appetite Edition
-==============================================================
+US Panic Index Dashboard  –  Percentile-Ranked Cross-Asset Edition
+===================================================================
 A composite market stress indicator (0–10) built from 8 cross-asset
-signals and displayed with a Bloomberg Terminal aesthetic.
+signals using rolling 504-day percentile ranking and stress-heavy
+weighting, displayed with a Bloomberg Terminal aesthetic.
 
-Components (8 signals, equally weighted):
-  ── Volatility / Tail-Risk ──
-  1. Equity Volatility    – VIX Index (^VIX)                  [↑ = panic]
-  2. Treasury Volatility  – 20-day rolling vol of TLT returns  [↑ = panic]
-  3. Equity Tail Risk     – CBOE SKEW Index (^SKEW)            [↑ = panic]
+Components & Weights:
+  ── 40 % Volatility / Tail-Risk ──
+  1. Equity Volatility    – VIX Index (^VIX)                   [↑ = panic]
+  2. Treasury Volatility  – 20-day rolling vol of TLT returns   [↑ = panic]
+  3. Equity Tail Risk     – CBOE SKEW Index (^SKEW)             [↑ = panic]
 
-  ── Credit ──
-  4. HY Credit Stress     – HYG price (inverted)               [↓ = panic]
-  5. Credit Spreads       – LQD / IEF ratio                    [↓ = panic]
+  ── 30 % Credit & Liquidity ──
+  4. HY Credit Stress     – HYG price (inverted)                [↓ = panic]
+  5. Credit Spreads       – LQD / IEF ratio (inverted)          [↓ = panic]
 
-  ── Cross-Asset Risk Appetite ──
-  6. Forex Risk-On/Off    – AUD/JPY (AUDJPY=X)                 [↓ = panic]
-  7. Equity Beta Appetite – SPHB / SPLV ratio                   [↓ = panic]
-  8. Growth Expectations  – Copper / Gold  (HG=F / GC=F)       [↓ = panic]
+  ── 30 % Risk Sentiment ──
+  6. Forex Risk-On/Off    – AUD/JPY (AUDJPY=X) (inverted)      [↓ = panic]
+  7. Equity Beta Appetite – SPHB / SPLV ratio   (inverted)      [↓ = panic]
+  8. Growth Expectations  – Copper / Gold ratio  (inverted)     [↓ = panic]
 
 Methodology:
-  1. Fetch ~2 years of daily data for each ticker via yfinance.
-  2. Derive component series & compute 60-day rolling Z-scores.
-  3. Invert Z-scores where "higher = more panic" so that ALL signals
-     share the convention "higher Z = more stress".
-  4. Average the 8 standardised signals.
-  5. Apply a 10-day EMA to smooth daily noise.
-  6. Soft-scale to 0–10:  Z=0 → 5.0,  Z=+2 → 9.0,  Z=−2 → 1.0.
-  7. Render in Bloomberg terminal style with sentiment label.
+  1. Fetch ~3 years of daily data (need 504 days for the rolling window).
+  2. Derive 8 component series.
+  3. Compute rolling 504-day percentile rank for each (0–10 scale).
+     - "Panic" assets ranked normally (higher value → higher rank).
+     - "Risk" assets ranked in reverse (lower value → higher rank).
+  4. Weighted composite: 40 % vol + 30 % credit + 30 % sentiment.
+  5. 3-day SMA to keep jitter but remove broken-data spikes.
+  6. Render Bloomberg-terminal-style chart with threshold at 9.22.
 """
 
 import warnings
@@ -37,6 +38,7 @@ warnings.filterwarnings("ignore")
 import datetime as dt
 import numpy as np
 import pandas as pd
+from scipy import stats as sp_stats
 import yfinance as yf
 import matplotlib
 matplotlib.use("Agg")  # headless backend
@@ -47,34 +49,48 @@ import matplotlib.ticker as mticker
 
 # ── 1. CONFIGURATION ────────────────────────────────────────────────────────
 
-# Raw tickers to pull from yfinance
 TICKERS = {
-    "VIX":   "^VIX",      # equity implied vol
-    "TLT":   "TLT",       # long-treasury ETF  → derive rolling vol
-    "SKEW":  "^SKEW",     # tail-risk
-    "HYG":   "HYG",       # high-yield credit
-    "LQD":   "LQD",       # investment-grade corporate bonds
-    "IEF":   "IEF",       # 7-10yr Treasury ETF
-    "AUDJPY": "AUDJPY=X", # forex risk-on/off
-    "SPHB":  "SPHB",      # S&P 500 High-Beta ETF
-    "SPLV":  "SPLV",      # S&P 500 Low-Volatility ETF
-    "HG":    "HG=F",      # copper futures
-    "GC":    "GC=F",      # gold futures
+    "VIX":    "^VIX",
+    "TLT":    "TLT",
+    "SKEW":   "^SKEW",
+    "HYG":    "HYG",
+    "LQD":    "LQD",
+    "IEF":    "IEF",
+    "AUDJPY": "AUDJPY=X",
+    "SPHB":   "SPHB",
+    "SPLV":   "SPLV",
+    "HG":     "HG=F",
+    "GC":     "GC=F",
 }
 
-ROLLING_WINDOW = 60         # ~3-month rolling Z-score window
+PCTILE_WINDOW  = 504        # 2-year rolling percentile window
 TLT_VOL_WINDOW = 20         # 20-day rolling std-dev for MOVE proxy
-EMA_SPAN       = 10         # 10-day EMA smoothing on final composite
-LOOKBACK_YEARS = 2          # data fetch window
+SMA_SMOOTH     = 3          # 3-day SMA on final composite (keep jitter)
+LOOKBACK_YEARS = 3          # fetch ~3 years so 504-day window is filled
 
 # Display window
 DISPLAY_START = "2025-02-06"
 DISPLAY_END   = "2026-02-06"
 
-# Stress threshold line
-STRESS_LEVEL = 9.2
+# Stress threshold (matches Bloomberg image)
+STRESS_LEVEL = 9.22
 
 OUTPUT_FILE = "us_panic_index.png"
+
+# ── Signal group weights (must sum to 1.0) ──
+# Volatility: VIX, TLT_Vol, SKEW          → 40 %  (each ~13.3 %)
+# Credit:     HYG, Credit                  → 30 %  (each 15 %)
+# Sentiment:  AUDJPY, EqBeta, Growth       → 30 %  (each 10 %)
+WEIGHTS = {
+    "VIX":     0.40 / 3,
+    "TLT_Vol": 0.40 / 3,
+    "SKEW":    0.40 / 3,
+    "HYG":     0.30 / 2,
+    "Credit":  0.30 / 2,
+    "AUDJPY":  0.30 / 3,
+    "EqBeta":  0.30 / 3,
+    "Growth":  0.30 / 3,
+}
 
 
 # ── 2. DATA FETCHING ────────────────────────────────────────────────────────
@@ -82,7 +98,7 @@ OUTPUT_FILE = "us_panic_index.png"
 def fetch_data() -> pd.DataFrame:
     """Download price data from Yahoo Finance and return a combined DataFrame."""
     end_date   = dt.date.today() + dt.timedelta(days=1)
-    start_date = end_date - dt.timedelta(days=int(365.25 * LOOKBACK_YEARS) + 90)
+    start_date = end_date - dt.timedelta(days=int(365.25 * LOOKBACK_YEARS) + 120)
 
     frames = {}
     for name, ticker in TICKERS.items():
@@ -93,7 +109,6 @@ def fetch_data() -> pd.DataFrame:
             if df.empty:
                 print(f"    ⚠ No data for {ticker}")
                 continue
-            # Handle multi-level columns from yfinance
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
             frames[name] = df["Close"].squeeze()
@@ -108,92 +123,114 @@ def fetch_data() -> pd.DataFrame:
 
 # ── 3. PANIC INDEX CALCULATION ───────────────────────────────────────────────
 
-def _rolling_zscore(series: pd.Series, window: int) -> pd.Series:
-    """Compute rolling Z-score with min_periods = window // 3."""
-    m = series.rolling(window, min_periods=max(window // 3, 10)).mean()
-    s = series.rolling(window, min_periods=max(window // 3, 10)).std()
-    return ((series - m) / s).clip(-3, 3)
+def _rolling_percentile(series: pd.Series, window: int) -> pd.Series:
+    """
+    Rolling percentile rank of the *last* value within the window.
+    Returns a value between 0.0 and 10.0.
+    Uses scipy.stats.percentileofscore (mean method) for accuracy.
+    """
+    min_obs = max(window // 3, 60)
+
+    def _pctile(x):
+        if np.isnan(x[-1]):
+            return np.nan
+        return sp_stats.percentileofscore(x, x[-1], kind="mean") / 10.0
+
+    return series.rolling(window, min_periods=min_obs).apply(_pctile, raw=True)
 
 
 def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
     """
-    Build the 8-factor Cross-Asset Panic Index using soft scaling.
+    Build the 8-factor Cross-Asset Panic Index using percentile ranking
+    and stress-heavy weighting.
 
-    Convention after inversion: higher Z = higher stress / panic.
+    Every component is scored 0–10 where 10 = maximum panic.
     """
-    signals = pd.DataFrame(index=raw.index)
+    # Forward-fill raw prices so that cross-asset calendars align
+    # (e.g. forex dates vs equity-only dates).  Standard practice for
+    # multi-asset models – carry forward the last known close.
+    raw = raw.ffill()
+
+    scores = pd.DataFrame(index=raw.index)
 
     # ────────────────────────────────────────────────────────────────
-    # SIGNAL 1 – VIX  (higher = more panic → invert Z later)
+    # VOLATILITY GROUP  (40 %)
     # ────────────────────────────────────────────────────────────────
+
+    # VIX: higher value = more panic → rank normally
     if "VIX" in raw.columns:
-        signals["VIX"] = _rolling_zscore(raw["VIX"], ROLLING_WINDOW)
+        scores["VIX"] = _rolling_percentile(raw["VIX"], PCTILE_WINDOW)
 
-    # ────────────────────────────────────────────────────────────────
-    # SIGNAL 2 – Treasury Vol proxy  (higher = more panic → invert)
-    # ────────────────────────────────────────────────────────────────
+    # TLT Vol proxy: higher = more panic → rank normally
     if "TLT" in raw.columns:
         tlt_ret = np.log(raw["TLT"] / raw["TLT"].shift(1))
         tlt_vol = tlt_ret.rolling(TLT_VOL_WINDOW).std() * np.sqrt(252)
-        signals["TLT_Vol"] = _rolling_zscore(tlt_vol, ROLLING_WINDOW)
+        scores["TLT_Vol"] = _rolling_percentile(tlt_vol, PCTILE_WINDOW)
 
-    # ────────────────────────────────────────────────────────────────
-    # SIGNAL 3 – SKEW  (higher = more tail risk → invert)
-    # ────────────────────────────────────────────────────────────────
+    # SKEW: higher = more tail risk → rank normally
     if "SKEW" in raw.columns:
-        signals["SKEW"] = _rolling_zscore(raw["SKEW"], ROLLING_WINDOW)
+        scores["SKEW"] = _rolling_percentile(raw["SKEW"], PCTILE_WINDOW)
 
     # ────────────────────────────────────────────────────────────────
-    # SIGNAL 4 – HYG  (lower price = wider spreads = panic)
-    #            Already risk-off when price falls, Z naturally neg.
-    #            We want "higher Z = panic", so *invert* the price Z.
+    # CREDIT GROUP  (30 %)
     # ────────────────────────────────────────────────────────────────
+
+    # HYG: lower price = wider spreads = panic → rank in REVERSE
     if "HYG" in raw.columns:
-        signals["HYG"] = -_rolling_zscore(raw["HYG"], ROLLING_WINDOW)
+        scores["HYG"] = 10.0 - _rolling_percentile(raw["HYG"], PCTILE_WINDOW)
 
-    # ────────────────────────────────────────────────────────────────
-    # SIGNAL 5 – Credit Spreads: LQD / IEF  (lower = wider spreads)
-    #            Invert so higher Z = more stress.
-    # ────────────────────────────────────────────────────────────────
+    # LQD/IEF credit ratio: lower = wider spreads = panic → REVERSE
     if "LQD" in raw.columns and "IEF" in raw.columns:
         credit_ratio = raw["LQD"] / raw["IEF"]
-        signals["Credit"] = -_rolling_zscore(credit_ratio, ROLLING_WINDOW)
+        scores["Credit"] = 10.0 - _rolling_percentile(credit_ratio, PCTILE_WINDOW)
 
     # ────────────────────────────────────────────────────────────────
-    # SIGNAL 6 – AUD/JPY  (lower = risk-off → invert)
+    # RISK SENTIMENT GROUP  (30 %)
     # ────────────────────────────────────────────────────────────────
+
+    # AUD/JPY: lower = risk-off = panic → REVERSE
     if "AUDJPY" in raw.columns:
-        signals["AUDJPY"] = -_rolling_zscore(raw["AUDJPY"], ROLLING_WINDOW)
+        scores["AUDJPY"] = 10.0 - _rolling_percentile(raw["AUDJPY"], PCTILE_WINDOW)
 
-    # ────────────────────────────────────────────────────────────────
-    # SIGNAL 7 – High-Beta / Low-Vol  (lower = risk-off → invert)
-    # ────────────────────────────────────────────────────────────────
+    # SPHB/SPLV: lower = risk-off = panic → REVERSE
     if "SPHB" in raw.columns and "SPLV" in raw.columns:
         eq_ratio = raw["SPHB"] / raw["SPLV"]
-        signals["EqBeta"] = -_rolling_zscore(eq_ratio, ROLLING_WINDOW)
+        scores["EqBeta"] = 10.0 - _rolling_percentile(eq_ratio, PCTILE_WINDOW)
 
-    # ────────────────────────────────────────────────────────────────
-    # SIGNAL 8 – Copper / Gold  (lower = weaker growth → invert)
-    # ────────────────────────────────────────────────────────────────
+    # Copper/Gold: lower = weaker growth = panic → REVERSE
     if "HG" in raw.columns and "GC" in raw.columns:
         growth_ratio = raw["HG"] / raw["GC"]
-        signals["Growth"] = -_rolling_zscore(growth_ratio, ROLLING_WINDOW)
+        scores["Growth"] = 10.0 - _rolling_percentile(growth_ratio, PCTILE_WINDOW)
 
-    n_signals = signals.shape[1]
-    print(f"    Active signals: {n_signals}  ({', '.join(signals.columns)})")
+    n_signals = scores.shape[1]
+    print(f"    Active signals: {n_signals}  ({', '.join(scores.columns)})")
 
-    # ── Average of standardised signals ──
-    composite = signals.mean(axis=1)
+    # ── Weighted composite (weighted nanmean per row) ──
+    available_weights = {k: v for k, v in WEIGHTS.items() if k in scores.columns}
+    w_total = sum(available_weights.values())
+    norm_weights = {k: v / w_total for k, v in available_weights.items()}
 
-    # ── 10-day EMA to smooth ticker noise ──
-    composite = composite.ewm(span=EMA_SPAN, adjust=False).mean()
+    # Forward-fill individual signals, then compute weighted average
+    # only over non-NaN entries per row (handles mismatched calendars).
+    filled = scores.ffill()
+    w_arr  = np.array([norm_weights[c] for c in filled.columns])
+    vals   = filled.values                          # (T, 8)
+    mask   = ~np.isnan(vals)                        # True where valid
+    wt_sum = (mask * w_arr).sum(axis=1)             # actual weight per row
+    wt_sum[wt_sum == 0] = np.nan
+    composite = pd.Series(
+        np.nansum(vals * w_arr, axis=1) / wt_sum,
+        index=filled.index,
+    )
 
-    # ── Soft scaling ──
-    # Z = 0 → 5.0 (neutral),  Z = +2 → 9.0,  Z = −2 → 1.0
-    panic = 5.0 + 2.0 * composite
+    print(f"    Weights (normalised): "
+          + "  ".join(f"{k}={v:.1%}" for k, v in norm_weights.items()))
 
-    panic.name = "US Panic Index"
-    return panic
+    # ── 3-day SMA to keep jitter but remove broken-data spikes ──
+    composite = composite.rolling(SMA_SMOOTH, min_periods=1).mean()
+
+    composite.name = "US Panic Index"
+    return composite
 
 
 # ── 4. CHART RENDERING (Bloomberg Style) ────────────────────────────────────
@@ -210,7 +247,7 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
         print("No data in the display window — chart not generated.")
         return
 
-    # Summary statistics for the visible window
+    # ── Summary statistics from the VISIBLE range only ──
     stat_high = series.max()
     stat_low  = series.min()
     stat_avg  = series.mean()
@@ -218,85 +255,76 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
     stat_std  = series.std()
 
     # 1-day change
-    if len(series) >= 2:
-        stat_chg = series.iloc[-1] - series.iloc[-2]
-    else:
-        stat_chg = 0.0
+    stat_chg = (series.iloc[-1] - series.iloc[-2]) if len(series) >= 2 else 0.0
 
     # ── Figure setup ──
     fig, ax = plt.subplots(figsize=(14, 7.5), facecolor="#000000")
     ax.set_facecolor("#000000")
 
-    # ── Plot the panic line (zorder=5 keeps it above the grid) ──
+    # ── Main panic line: 1.5pt white, zorder above grid ──
     ax.plot(series.index, series.values,
             color="#FFFFFF", linewidth=1.5, solid_capstyle="round", zorder=5)
 
-    # ── Red stress threshold ──
-    ax.axhline(y=STRESS_LEVEL, color="#FF0000", linewidth=1.0,
+    # ── Red stress threshold at 9.22 ──
+    ax.axhline(y=STRESS_LEVEL, color="#FF0000", linewidth=1.2,
                linestyle="-", zorder=3)
 
-    # ── Grid ──
+    # ── Grid: faint dotted grey ──
     ax.grid(True, which="major", color="#333333", linewidth=0.5,
             linestyle=":", zorder=1)
-    ax.tick_params(axis="both", which="minor", length=0)
 
-    # ── Y-axis (right side, 0.5 increments) ──
+    # ── Y-axis: right side, integer ticks 1–10 ──
     ax.yaxis.set_label_position("right")
     ax.yaxis.tick_right()
-    ax.set_ylim(0.5, 10.0)
-    ax.yaxis.set_major_locator(mticker.MultipleLocator(0.5))
-    ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f"))
+    ax.set_ylim(0.5, 10.5)
+    ax.yaxis.set_major_locator(mticker.FixedLocator(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+    ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%d"))
     ax.tick_params(axis="y", colors="#CCCCCC", labelsize=9, direction="in")
 
-    # ── X-axis formatting ──
+    # ── X-axis: monthly labels ──
     ax.xaxis.set_major_locator(mdates.MonthLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
     ax.tick_params(axis="x", colors="#CCCCCC", labelsize=9)
-
-    # Remove tick marks but keep labels
     ax.tick_params(axis="both", length=0)
 
     # Spine colours
     for spine in ax.spines.values():
         spine.set_color("#444444")
 
-    # ── Title (top centre, Bloomberg style) ──
+    # ── Title ──
     ax.set_title("Panic Index", fontsize=14, color="#CCCCCC",
                  fontfamily="sans-serif", fontweight="normal", pad=20)
 
-    # ── Sentiment label (top-left, inside axes) ──
+    # ── Sentiment label (top-left inside axes, at 0.02, 0.95) ──
     if stat_last > 8.0:
-        sentiment_text  = "EXTREME PANIC"
-        sentiment_color = "#FF0000"
+        sentiment_text, sentiment_color = "EXTREME PANIC", "#FF0000"
     elif stat_last < 2.0:
-        sentiment_text  = "EUPHORIA / GREED"
-        sentiment_color = "#00FF00"
+        sentiment_text, sentiment_color = "EUPHORIA / GREED", "#00FF00"
     else:
-        sentiment_text  = "NEUTRAL / STABLE"
-        sentiment_color = "#FFFFFF"
+        sentiment_text, sentiment_color = "NEUTRAL / STABLE", "#FFFFFF"
 
     ax.text(0.02, 0.95, sentiment_text,
             transform=ax.transAxes, fontsize=12, fontweight="bold",
             color=sentiment_color, fontfamily="monospace",
             va="top", ha="left", zorder=10)
 
-    # ── Date range labels (top-left / top-right of figure) ──
-    date_start_label = series.index[0].strftime("%-d%b%Y")
-    date_end_label   = series.index[-1].strftime("%-d%b%Y")
-
-    fig.text(0.09, 0.945, f"\u251C-{date_start_label}\u2014",
+    # ── Date range labels ──
+    d0 = series.index[0].strftime("%-d%b%Y")
+    d1 = series.index[-1].strftime("%-d%b%Y")
+    fig.text(0.09, 0.945, f"\u251C-{d0}\u2014",
              fontsize=9, color="#CCCCCC", fontfamily="monospace",
              ha="left", va="top")
-    fig.text(0.91, 0.945, f"\u2014{date_end_label}-\u2524",
+    fig.text(0.91, 0.945, f"\u2014{d1}-\u2524",
              fontsize=9, color="#CCCCCC", fontfamily="monospace",
              ha="right", va="top")
 
-    # ── Bottom legend & stats (Bloomberg footer style) ──
+    # ── Footer: legend + stats ──
     footer_base = 0.065
-    row_gap = 0.025
-    lx = 0.08  # left margin for footer
+    row_gap     = 0.025
+    lx          = 0.08
 
-    # Row 1: legend swatch + "US Panic Index <last>" ... then header labels
+    # Legend swatch + name
     fig.text(lx, footer_base, "\u2014",
              fontsize=12, color="#FFFFFF", fontfamily="monospace",
              ha="left", va="center", fontweight="bold")
@@ -305,33 +333,31 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
              fontsize=9, color="#CCCCCC", fontfamily="monospace",
              ha="left", va="center")
 
-    # Header labels for stats (incl. updated "Last" with 1d change)
-    header_x_start = 0.38
+    # Column headers
+    hx0     = 0.38
     headers = ["High", "Low", "Avg.", "Last", "StdDev"]
-    header_spacing = 0.115
+    hsp     = 0.115
     for i, h in enumerate(headers):
-        fig.text(header_x_start + i * header_spacing, footer_base, h,
+        fig.text(hx0 + i * hsp, footer_base, h,
                  fontsize=9, color="#CCCCCC", fontfamily="monospace",
                  ha="center", va="center")
 
-    # Row 2: stat values underneath the header labels
-    # "Last" column: show value + 1-day change, turn red if > 9.0
+    # Column values
     chg_sign = "+" if stat_chg >= 0 else ""
     last_str = f"{stat_last:.2f} ({chg_sign}{stat_chg:.2f})"
 
-    values     = [f"{stat_high:.2f}", f"{stat_low:.2f}", f"{stat_avg:.1f}",
-                  last_str, f"{stat_std:.1f}"]
-    val_colors = ["#CCCCCC"] * 5
+    values = [f"{stat_high:.2f}", f"{stat_low:.2f}", f"{stat_avg:.1f}",
+              last_str, f"{stat_std:.1f}"]
+    colors = ["#CCCCCC"] * 5
     if stat_last > 9.0:
-        val_colors[3] = "#FF0000"
+        colors[3] = "#FF0000"
 
-    for i, (v, vc) in enumerate(zip(values, val_colors)):
-        fig.text(header_x_start + i * header_spacing, footer_base - row_gap, v,
-                 fontsize=9, color=vc, fontfamily="monospace",
+    for i, (v, c) in enumerate(zip(values, colors)):
+        fig.text(hx0 + i * hsp, footer_base - row_gap, v,
+                 fontsize=9, color=c, fontfamily="monospace",
                  ha="center", va="center")
 
     plt.subplots_adjust(left=0.05, right=0.94, top=0.90, bottom=0.14)
-
     fig.savefig(output, dpi=180, facecolor="#000000", bbox_inches="tight")
     plt.close(fig)
     print(f"\n✓ Chart saved → {output}")
@@ -340,8 +366,8 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
 # ── 5. MAIN ─────────────────────────────────────────────────────────────────
 
 def main():
-    print("US Panic Index Dashboard  ·  Cross-Asset Risk Appetite")
-    print("=" * 55)
+    print("US Panic Index Dashboard  ·  Percentile-Ranked Cross-Asset")
+    print("=" * 58)
 
     print("\n[1/3] Downloading market data …")
     raw = fetch_data()
