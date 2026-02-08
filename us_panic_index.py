@@ -1,35 +1,34 @@
 #!/usr/bin/env python3
 """
-US Panic Index Dashboard  –  Percentile-Ranked Cross-Asset Edition
-===================================================================
+US Panic Index Dashboard  –  Short-Term Sentiment Edition
+==========================================================
 A composite market stress indicator (0–10) built from 8 cross-asset
-signals using rolling 504-day percentile ranking and stress-heavy
-weighting, displayed with a Bloomberg Terminal aesthetic.
+signals using rolling 21-day percentile ranking with non-linear stress
+amplification and forced-selling-sensitive weighting.
 
 Components & Weights:
-  ── 40 % Volatility / Tail-Risk ──
-  1. Equity Volatility    – VIX Index (^VIX)                   [↑ = panic]
-  2. Treasury Volatility  – 20-day rolling vol of TLT returns   [↑ = panic]
-  3. Equity Tail Risk     – CBOE SKEW Index (^SKEW)             [↑ = panic]
+  ── 60 % Forced-Selling Sensitive (VIX + HYG) ──
+  1. Equity Volatility    – VIX Index (^VIX)            30 %   [↑ = panic]
+  4. HY Credit Stress     – HYG price (inverted)        30 %   [↓ = panic]
 
-  ── 30 % Credit & Liquidity ──
-  4. HY Credit Stress     – HYG price (inverted)                [↓ = panic]
-  5. Credit Spreads       – LQD / IEF ratio (inverted)          [↓ = panic]
+  ── 20 % Volatility / Tail-Risk ──
+  2. Treasury Volatility  – 20-day rolling vol of TLT   10 %   [↑ = panic]
+  3. Equity Tail Risk     – CBOE SKEW Index (^SKEW)     10 %   [↑ = panic]
 
-  ── 30 % Risk Sentiment ──
-  6. Forex Risk-On/Off    – AUD/JPY (AUDJPY=X) (inverted)      [↓ = panic]
-  7. Equity Beta Appetite – SPHB / SPLV ratio   (inverted)      [↓ = panic]
-  8. Growth Expectations  – Copper / Gold ratio  (inverted)     [↓ = panic]
+  ── 20 % Risk Sentiment & Macro ──
+  5. Credit Spreads       – LQD / IEF ratio (inverted)  5 %    [↓ = panic]
+  6. Forex Risk-On/Off    – AUD/JPY (inverted)          5 %    [↓ = panic]
+  7. Equity Beta Appetite – SPHB / SPLV ratio (inverted) 5 %   [↓ = panic]
+  8. Growth Expectations  – Copper / Gold (inverted)    5 %    [↓ = panic]
 
 Methodology:
-  1. Fetch ~3 years of daily data (need 504 days for the rolling window).
+  1. Fetch ~2 years of daily data (21-day rolling window is fast).
   2. Derive 8 component series.
-  3. Compute rolling 504-day percentile rank for each (0–10 scale).
-     - "Panic" assets ranked normally (higher value → higher rank).
-     - "Risk" assets ranked in reverse (lower value → higher rank).
-  4. Weighted composite: 40 % vol + 30 % credit + 30 % sentiment.
-  5. 3-day SMA to keep jitter but remove broken-data spikes.
-  6. Render Bloomberg-terminal-style chart with threshold at 9.22.
+  3. Compute rolling 21-day percentile rank for each (0–10 scale).
+  4. Weighted composite: 60 % (VIX+HYG) + 20 % vol + 20 % sentiment.
+  5. Non-linear stress amplification: excess above 7.0 scaled by 1.5×.
+  6. 3-day SMA to keep jitter but remove broken-data spikes.
+  7. Render Bloomberg-terminal-style chart with threshold at 9.22.
 """
 
 import warnings
@@ -63,10 +62,10 @@ TICKERS = {
     "GC":     "GC=F",
 }
 
-PCTILE_WINDOW  = 504        # 2-year rolling percentile window
+PCTILE_WINDOW  = 21         # 1-month rolling percentile (short-term sentiment)
 TLT_VOL_WINDOW = 20         # 20-day rolling std-dev for MOVE proxy
 SMA_SMOOTH     = 3          # 3-day SMA on final composite (keep jitter)
-LOOKBACK_YEARS = 3          # fetch ~3 years so 504-day window is filled
+LOOKBACK_YEARS = 2          # fetch ~2 years (21-day window fills quickly)
 
 # Display window
 DISPLAY_START = "2025-02-06"
@@ -77,20 +76,25 @@ STRESS_LEVEL = 9.22
 
 OUTPUT_FILE = "us_panic_index.png"
 
-# ── Signal group weights (must sum to 1.0) ──
-# Volatility: VIX, TLT_Vol, SKEW          → 40 %  (each ~13.3 %)
-# Credit:     HYG, Credit                  → 30 %  (each 15 %)
-# Sentiment:  AUDJPY, EqBeta, Growth       → 30 %  (each 10 %)
+# ── Signal weights (must sum to 1.0) ──
+# Forced-selling core:  VIX 30 % + HYG 30 %  = 60 %
+# Supporting vol:       TLT_Vol 10 % + SKEW 10 %  = 20 %
+# Macro / sentiment:    Credit, AUDJPY, EqBeta, Growth  = 5 % each = 20 %
 WEIGHTS = {
-    "VIX":     0.40 / 3,
-    "TLT_Vol": 0.40 / 3,
-    "SKEW":    0.40 / 3,
-    "HYG":     0.30 / 2,
-    "Credit":  0.30 / 2,
-    "AUDJPY":  0.30 / 3,
-    "EqBeta":  0.30 / 3,
-    "Growth":  0.30 / 3,
+    "VIX":     0.30,
+    "HYG":     0.30,
+    "TLT_Vol": 0.10,
+    "SKEW":    0.10,
+    "Credit":  0.05,
+    "AUDJPY":  0.05,
+    "EqBeta":  0.05,
+    "Growth":  0.05,
 }
+
+# Non-linear stress amplification threshold (on 0-10 scale)
+# Composite above this level has the excess multiplied by 1.5×
+STRESS_KNEE = 7.0
+STRESS_MULT = 1.5
 
 
 # ── 2. DATA FETCHING ────────────────────────────────────────────────────────
@@ -129,7 +133,7 @@ def _rolling_percentile(series: pd.Series, window: int) -> pd.Series:
     Returns a value between 0.0 and 10.0.
     Uses scipy.stats.percentileofscore (mean method) for accuracy.
     """
-    min_obs = max(window // 3, 60)
+    min_obs = max(window // 2, 10)   # for a 21-day window: min 10 obs
 
     def _pctile(x):
         if np.isnan(x[-1]):
@@ -229,6 +233,13 @@ def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
     # ── 3-day SMA to keep jitter but remove broken-data spikes ──
     composite = composite.rolling(SMA_SMOOTH, min_periods=1).mean()
 
+    # ── Non-linear stress amplification ──
+    # Anything above STRESS_KNEE (7.0) has its excess multiplied by 1.5×,
+    # making the line "launch" toward 9.22 faster during stress events.
+    excess = (composite - STRESS_KNEE).clip(lower=0)
+    composite = composite + excess * (STRESS_MULT - 1.0)
+    composite = composite.clip(0, 10)
+
     composite.name = "US Panic Index"
     return composite
 
@@ -319,19 +330,24 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
              fontsize=9, color="#CCCCCC", fontfamily="monospace",
              ha="right", va="top")
 
-    # ── Footer: legend + stats ──
+    # ── Footer: legend + sentiment + stats ──
     footer_base = 0.065
     row_gap     = 0.025
-    lx          = 0.08
+    lx          = 0.06
 
-    # Legend swatch + name
+    # Legend swatch + name + sentiment label
     fig.text(lx, footer_base, "\u2014",
              fontsize=12, color="#FFFFFF", fontfamily="monospace",
              ha="left", va="center", fontweight="bold")
-    fig.text(lx + 0.02, footer_base,
+    fig.text(lx + 0.018, footer_base,
              f" US Panic Index  {stat_last:.2f}",
              fontsize=9, color="#CCCCCC", fontfamily="monospace",
-             ha="left", va="center")
+             ha="left", va="center", fontweight="bold")
+    # Sentiment tag right after the value in the legend area
+    fig.text(lx + 0.018, footer_base - row_gap,
+             f" {sentiment_text}",
+             fontsize=8, color=sentiment_color, fontfamily="monospace",
+             ha="left", va="center", fontweight="bold")
 
     # Column headers
     hx0     = 0.38
@@ -349,13 +365,16 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
     values = [f"{stat_high:.2f}", f"{stat_low:.2f}", f"{stat_avg:.1f}",
               last_str, f"{stat_std:.1f}"]
     colors = ["#CCCCCC"] * 5
-    if stat_last > 9.0:
-        colors[3] = "#FF0000"
+    # "Last" column always bold; turn red if > 9.0
+    last_color = "#FF0000" if stat_last > 9.0 else "#CCCCCC"
+    colors[3] = last_color
 
     for i, (v, c) in enumerate(zip(values, colors)):
+        is_last = (i == 3)
         fig.text(hx0 + i * hsp, footer_base - row_gap, v,
                  fontsize=9, color=c, fontfamily="monospace",
-                 ha="center", va="center")
+                 ha="center", va="center",
+                 fontweight="bold" if is_last else "normal")
 
     plt.subplots_adjust(left=0.05, right=0.94, top=0.90, bottom=0.14)
     fig.savefig(output, dpi=180, facecolor="#000000", bbox_inches="tight")
@@ -366,8 +385,8 @@ def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
 # ── 5. MAIN ─────────────────────────────────────────────────────────────────
 
 def main():
-    print("US Panic Index Dashboard  ·  Percentile-Ranked Cross-Asset")
-    print("=" * 58)
+    print("US Panic Index Dashboard  ·  Short-Term Sentiment")
+    print("=" * 52)
 
     print("\n[1/3] Downloading market data …")
     raw = fetch_data()
