@@ -1,0 +1,17 @@
+import sys; sys.path.insert(0, "/workspace")
+import datetime as dt, pandas as pd
+import us_panic_index as p
+today = dt.date.today()
+p.DISPLAY_END = today.isoformat()
+p.DISPLAY_START = (today - dt.timedelta(days=365)).isoformat()
+raw = p.fetch_data()
+print(raw.tail(3))
+panic = p.compute_panic_index(raw)
+s = panic.loc[p.DISPLAY_START:].dropna()
+print("\nLast date:", s.index[-1].date(), "value:", round(s.iloc[-1],2))
+print("High", round(s.max(),2), s.idxmax().date(), "Low", round(s.min(),2), s.idxmin().date(), "Avg", round(s.mean(),2))
+print("Percentile of last within window:", round((s < s.iloc[-1]).mean()*100,1))
+print("\nWeekly (last 10):"); print(s.resample("W").last().tail(10).round(2))
+print("\nMonthly:"); print(s.resample("ME").last().round(2))
+print("Days above 9.2:", list(s[s>=9.2].index.date))
+p.render_chart(panic, "/opt/cursor/artifacts/us_panic_index_current.png")
