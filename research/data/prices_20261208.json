@@ -1,0 +1,16 @@
+{
+ "downloaded_utc": "2026-12-09T02:49:08",
+ "source": "Yahoo Finance via yfinance",
+ "yfinance_version": "1.8.0",
+ "start": "2006-01-01",
+ "last_date": "2026-12-08",
+ "rows": {
+  "^VIX": 5269,
+  "TLT": 5266,
+  "HYG": 4948,
+  "^SKEW": 5203,
+  "SPY": 5266,
+  "QQQ": 5266,
+  "IWM": 5266
+ }
+}
