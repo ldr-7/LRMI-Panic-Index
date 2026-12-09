@@ -15,6 +15,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", default="2006-01-01")
     ap.add_argument("--tickers", nargs="*", default=TICKERS)
+    ap.add_argument("--prefix", default="prices", help="output file prefix")
     args = ap.parse_args()
 
     frames = []
@@ -30,7 +31,7 @@ def main():
 
     last = out.date.max().strftime("%Y%m%d")
     DATA.mkdir(exist_ok=True)
-    path = DATA / f"prices_{last}.csv"
+    path = DATA / f"{args.prefix}_{last}.csv"
     out.to_csv(path, index=False, float_format="%.6f")
     meta = dict(downloaded_utc=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), source="Yahoo Finance via yfinance",
                 yfinance_version=yf.__version__, start=args.start, last_date=str(out.date.max().date()),
