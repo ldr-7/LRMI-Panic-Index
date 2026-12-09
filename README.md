@@ -56,7 +56,9 @@ Covers holiday prints, missing inputs, bond-vol gaps, look-ahead (truncation inv
 
 ## Research
 
-`research/` holds the frozen data snapshot, the Phase 1 audit, and the Phase 2 test specification.
+`research/` holds the frozen data snapshot, the Phase 1 audit, the Phase 2 test specification, and the Phase 2 results.
+
+**Phase 2 verdict (2026-12-09, `research/PHASE2_RESULTS.md`):** out of sample (2013–2026), the index adds no forecasting value over VIX plus trailing realized vol. Show it as market context only; it is not used for risk decisions for IWM. The only clean test going forward is the append-only forward log (`research/forward_log.csv`).
 
 ## Requirements
 

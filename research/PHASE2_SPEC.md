@@ -1,6 +1,6 @@
 # Phase 2 test specification: Panic Index
 
-Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run (section 7d). Primary set reduced to the 3 P3 h21 tests and P1 set to monitoring only, both approved by the user 2026-12-09 before any real result was computed. This version is frozen for the real run.**
+Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run (section 7d). Primary set reduced to the 3 P3 h21 tests and P1 set to monitoring only, both approved by the user 2026-12-09 before any real result was computed. This version is frozen for the real run. Real run completed 2026-12-09: see `PHASE2_RESULTS.md`.**
 Snapshot: `research/data/*_20261208.*` (last session 2026-12-08). All code runs from the snapshot.
 Harness: `research/phase2_lib.py`. Simulations: `research/phase2_sim.py`. Tests: `tests/test_phase2_lib.py`.
 
