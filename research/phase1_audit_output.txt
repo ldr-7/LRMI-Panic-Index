@@ -1,0 +1,178 @@
+
+## 1. Calendar coverage (outer join of all tickers, adjusted closes)
+
+Snapshot range: 2006-01-03 to 2026-12-08
+First valid date per ticker: {'HYG': '2007-04-11', 'IWM': '2006-01-03', 'QQQ': '2006-01-03', 'SPY': '2006-01-03', 'TLT': '2006-01-03', 'SKEW': '2006-01-03', 'VIX': '2006-01-03'}
+Rows not on the ETF trading calendar: 3
+   2026-05-25 Monday {'HYG': None, 'IWM': None, 'QQQ': None, 'SPY': None, 'TLT': None, 'SKEW': None, 'VIX': np.float64(16.59)}
+   2026-09-07 Monday {'HYG': None, 'IWM': None, 'QQQ': None, 'SPY': None, 'TLT': None, 'SKEW': None, 'VIX': np.float64(15.3)}
+   2026-11-26 Thursday {'HYG': None, 'IWM': None, 'QQQ': None, 'SPY': None, 'TLT': None, 'SKEW': None, 'VIX': np.float64(26.8)}
+ETF trading days with SKEW missing (after SKEW start): 63
+  by year: {2009: 1, 2013: 5, 2015: 2, 2016: 2, 2017: 2, 2018: 8, 2019: 3, 2021: 5, 2022: 8, 2023: 16, 2024: 11}
+VIX: identical consecutive closes = 24; runs of 3+ identical closes = 0
+SKEW: identical consecutive closes = 88; runs of 3+ identical closes = 2
+HYG: identical consecutive closes = 76; runs of 3+ identical closes = 2
+TLT: identical consecutive closes = 23; runs of 3+ identical closes = 0
+
+## 1b. Yahoo vs Cboe official history (VIX close, SKEW)
+
+VIX: Yahoo rows 5269, Cboe rows 5300, common 5269, |diff|>0.011 on 15 days (max 2.61); on ETF days present at Cboe but missing at Yahoo: 0
+   largest mismatches: {'2026-02-06': (np.float64(20.37), np.float64(17.76)), '2014-10-15': (np.float64(25.27), np.float64(26.25)), '2008-11-28': (np.float64(55.28), np.float64(55.84)), '2014-12-09': (np.float64(15.35), np.float64(14.89)), '2026-12-01': (np.float64(19.26), np.float64(19.08))}
+   Cboe rows on non-ETF days 2026: ['2026-01-19', '2026-02-16', '2026-05-25', '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26']
+   Cboe identical consecutive values: 24
+SKEW: Yahoo rows 5203, Cboe rows 5261, common 5199, |diff|>0.011 on 331 days (max 16.58); on ETF days present at Cboe but missing at Yahoo: 62
+   largest mismatches: {'2020-03-13': (np.float64(115.79), np.float64(132.37)), '2014-11-25': (np.float64(126.27), np.float64(140.11)), '2014-03-14': (np.float64(112.66), np.float64(126.26)), '2023-12-06': (np.float64(144.54), np.float64(132.5)), '2015-10-12': (np.float64(148.92), np.float64(137.25))}
+   Cboe rows on non-ETF days 2026: []
+   Cboe identical consecutive values: 10
+SKEW mismatches where Yahoo(t) == Cboe(t-1), i.e. Yahoo stale by one day: 317 of 331; by year {2010: 2, 2011: 8, 2013: 3, 2014: 4, 2015: 1, 2016: 1, 2019: 74, 2020: 110, 2021: 113, 2025: 1}
+
+## 1c. Impact of replacing Yahoo VIX/SKEW with Cboe official values
+
+Rows: Yahoo inner join 4885, Cboe inner join 4943
+corr(C_yahoo, C_cboe) = 0.9965; max |dC| = 0.641
+Top-decile (pct>=0.90) days: Yahoo 317, Cboe 312, disagree on 15
+Today: C_yahoo 1.203 pct 0.9552 | C_cboe 1.204 pct 0.9548
+Today's component z (Cboe inputs): {'VIX': 0.91, 'MOVE': 2.34, 'HYG': 1.63, 'SKEW': -0.07}
+FRED BAMLH0A0HYM2 (ICE BofA US HY OAS) in snapshot starts 2023-12-11 (FRED serves only ~3 years of ICE data).
+
+## 2. The 10.00 print on 2026-11-26
+
+Thanksgiving 2026 = Thursday 2026-11-26 (NYSE and Cboe closed).
+Snapshot row: {'HYG': None, 'IWM': None, 'QQQ': None, 'SPY': None, 'TLT': None, 'SKEW': None, 'VIX': np.float64(26.8)}
+VIX OHLC/volume that day: {Timestamp('2026-11-24 00:00:00'): 26.36, Timestamp('2026-11-25 00:00:00'): 28.29, Timestamp('2026-11-26 00:00:00'): 26.8, Timestamp('2026-11-27 00:00:00'): 23.81} | volume: 0.0
+
+Original-script z-scores (outer join, pandas skipna mean):
+             VIX  MOVE   HYG  SKEW  n_components  composite
+date                                                       
+2026-11-20  3.00  1.02  1.46 -1.12             4      1.089
+2026-11-23  2.32  0.98  1.19 -0.87             4      0.908
+2026-11-24  2.22  0.99  1.33 -1.06             4      0.871
+2026-11-25  2.70  1.00  1.20 -0.58             4      1.079
+2026-11-26  2.26   NaN   NaN   NaN             1      2.261
+2026-11-27  1.45   NaN  1.08  0.05             3      0.862
+2026-11-30  0.95   NaN  1.07  0.47             3      0.832
+2026-12-01  0.23   NaN  1.63  1.14             3      1.002
+2026-12-02 -0.00   NaN  1.49  1.17             3      0.889
+2026-12-03  0.02   NaN  1.49  1.53             3      1.014
+2026-12-04  0.86   NaN  1.46  1.07             3      1.132
+2026-12-07  1.28   NaN  1.74  0.21             3      1.076
+2026-12-08  0.89   NaN  1.66 -0.06             3      0.831
+
+MOVE proxy is NaN from 11-26 onward because log(TLT_t/TLT_t-1) is NaN on 11-26 and on 11-27, and rolling(20).std() returns NaN while any NaN is inside the window. It recovers on the 21st valid row after 11-27.
+First non-NaN MOVE after 11-26 in snapshot: None
+
+## 2b. Same defect on the other 2026 holiday rows (original script)
+
+  2026-05-25: components available = 1, composite = -0.487 vs prior day -0.762; MOVE NaN for the next 21 rows
+  2026-09-07: components available = 1, composite = -0.853 vs prior day -0.156; MOVE NaN for the next 21 rows
+
+## 2c. Row-dropping in the backtest (inner join)
+
+ETF days dropped by the inner join since HYG start: 63 (SKEW gaps)
+|C(keep rows, skip missing SKEW) - C(drop rows)| on shared days: mean 0.0281, max 0.7260
+
+## 3. Reconciling 6.04 vs 9.00 vs 6.53
+
+                     Series  2026-12-08         Window max        October max                                           Construction
+      A. Chart 1 as shipped        6.05 2026-11-26 = 10.00  2026-10-16 = 7.87               outer join, holiday row kept, 1y min-max
+B. 1y, holiday rows dropped        9.00 2026-10-16 = 10.00 2026-10-16 = 10.00                     inner join of 4 inputs, 1y min-max
+    C. Chart 2 full history        6.53  2026-10-16 = 7.19  2026-10-16 = 7.19 inner join of 4 inputs, min-max 2007-10-29..2026-12-08
+
+Backtest/percentile series: raw composite C (mean of clipped z, no min-max) on the inner join of VIX/TLT/HYG/SKEW/SPY/QQQ/IWM. C today = 1.203, PIT percentile = 0.9552.
+Min-max scaling appears only in charts and the '6.53' headline. It is never an input to any test.
+Max abs diff, C(inner join 4 inputs) vs C(backtest 7-ticker join) over common dates: 0.00e+00
+
+## 4. Look-ahead audit: truncation test
+
+For 60 random dates d, rebuild each series using only rows <= d and compare its value at d with the full-sample value.
+                                  max abs diff  mean abs diff  dates differing (of 60)
+composite C                           0.000000       0.000000                      0.0
+PIT percentile                        0.000000       0.000000                      0.0
+z VIX                                 0.000000       0.000000                      0.0
+z MOVE                                0.000000       0.000000                      0.0
+z HYG                                 0.000000       0.000000                      0.0
+z SKEW                                0.000000       0.000000                      0.0
+min-max (full window)                 1.765684       0.195494                     13.0
+min-max (1y window ending d+180)      4.413832       0.926534                     53.0
+
+Concrete example of min-max look-ahead: the 2025-04-08 reading under different scaling windows
+  1y ending 2025-04-08 (what a reader saw that day): 8.74
+  1y ending 2026-02-06 (original script window): 10.00
+  full history ending 2026-12-08 (chart 2): 5.38
+
+## 4b. Adjusted prices (dividend back-adjustment)
+
+Yahoo adj_close at date s = close(s) * F(s), where F depends on dividends paid after s, so it changes with later data.
+HYG adjustment factor range in snapshot: 0.2963 to 1.0
+Max |z_HYG(as-of-d adjustment) - z_HYG(snapshot adjustment)| over 60 dates: 3.08e-11
+Z-scores are invariant to a common multiplicative factor, so later dividends cancel (confirmed numerically).
+TLT and the forward-return ETFs use ratios of adjusted closes, where later factors also cancel.
+Semantics check: corr(z_HYG on adj_close, z_HYG on raw close) = 0.846; today adj = 1.63, raw = 2.28.
+
+## 5. Publication timing
+
+VIX and SKEW settle at about 4:15pm ET (Cboe); TLT/HYG/SPY/QQQ/IWM close at 4:00pm ET.
+The prior backtest measured forward returns from the same 4:00pm close that produced the signal, so it assumed a trade before the signal existed (about 15 minutes of look-ahead on VIX/SKEW).
+  SPY T+21 mean | pct>=95: same-close -1.19%  next-close entry -1.02%
+  SPY T+63 mean | pct>=95: same-close -0.87%  next-close entry -0.88%
+  IWM T+21 mean | pct>=95: same-close -3.59%  next-close entry -3.32%
+  IWM T+63 mean | pct>=95: same-close -1.89%  next-close entry -1.84%
+
+## 6. The '39-day' claim
+
+Trading days from 2026-10-14 to 2026-12-08 inclusive: 39
+  of which pct >= 0.90: 28; pct >= 0.80: 39; min pct = 0.802 on 2026-11-04
+Current consecutive run >= 0.90: 16 days; longest run since Sep 1: 16 (ending 2026-12-08)
+Current consecutive run >= 0.80: 43 days (start 2026-10-08)
+Days below 0.90 since 10-14: ['2026-10-21 0.847', '2026-10-26 0.871', '2026-10-27 0.812', '2026-10-28 0.806', '2026-10-29 0.836', '2026-10-30 0.860', '2026-11-03 0.893', '2026-11-04 0.802', '2026-11-09 0.844', '2026-11-11 0.847', '2026-11-13 0.897']
+
+Daily PIT percentile since 2026-10-01:
+date
+2026-10-01    0.780
+2026-10-02    0.778
+2026-10-05    0.736
+2026-10-06    0.640
+2026-10-07    0.667
+2026-10-08    0.827
+2026-10-09    0.860
+2026-10-12    0.866
+2026-10-13    0.881
+2026-10-14    0.939
+2026-10-15    0.947
+2026-10-16    0.973
+2026-10-19    0.964
+2026-10-20    0.960
+2026-10-21    0.847
+2026-10-22    0.912
+2026-10-23    0.919
+2026-10-26    0.871
+2026-10-27    0.812
+2026-10-28    0.806
+2026-10-29    0.836
+2026-10-30    0.860
+2026-11-02    0.902
+2026-11-03    0.893
+2026-11-04    0.802
+2026-11-05    0.948
+2026-11-06    0.947
+2026-11-09    0.844
+2026-11-10    0.905
+2026-11-11    0.847
+2026-11-12    0.909
+2026-11-13    0.897
+2026-11-16    0.936
+2026-11-17    0.948
+2026-11-18    0.935
+2026-11-19    0.922
+2026-11-20    0.945
+2026-11-23    0.919
+2026-11-24    0.916
+2026-11-25    0.945
+2026-11-27    0.936
+2026-11-30    0.932
+2026-12-01    0.969
+2026-12-02    0.963
+2026-12-03    0.964
+2026-12-04    0.970
+2026-12-07    0.967
+2026-12-08    0.955
