@@ -1,0 +1,98 @@
+{
+ "0.1": {
+  "replicates": 100,
+  "P(any primary test passes)": 0.26,
+  "P(any P1 test passes)": 0.0,
+  "P(any P2 test passes)": 0.0,
+  "P(any P3 test passes)": 0.26,
+  "mean share of tests passing": 0.013333333333333334,
+  "share of tests meeting c1_effect": 0.12233333333333334,
+  "share of tests meeting c2_holm": 0.035333333333333335,
+  "share of tests meeting c3_ci": 0.023666666666666666,
+  "share of tests meeting c4_variants": 0.11566666666666667,
+  "share of tests meeting c5_episodes": 0.822,
+  "share of tests labelled underpowered": 0.467,
+  "median V0 skill by family": {
+   "P1": -0.0055,
+   "P2": -0.0097,
+   "P3": 0.0083
+  },
+  "median MDE by family": {
+   "P1": 0.0377,
+   "P2": 0.0559,
+   "P3": 0.0855
+  }
+ },
+ "0.2": {
+  "replicates": 100,
+  "P(any primary test passes)": 0.76,
+  "P(any P1 test passes)": 0.22,
+  "P(any P2 test passes)": 0.01,
+  "P(any P3 test passes)": 0.74,
+  "mean share of tests passing": 0.06166666666666667,
+  "share of tests meeting c1_effect": 0.23733333333333334,
+  "share of tests meeting c2_holm": 0.12633333333333333,
+  "share of tests meeting c3_ci": 0.09866666666666667,
+  "share of tests meeting c4_variants": 0.25566666666666665,
+  "share of tests meeting c5_episodes": 0.822,
+  "share of tests labelled underpowered": 0.485,
+  "median V0 skill by family": {
+   "P1": -0.0041,
+   "P2": -0.0077,
+   "P3": 0.0582
+  },
+  "median MDE by family": {
+   "P1": 0.0389,
+   "P2": 0.0497,
+   "P3": 0.1139
+  }
+ },
+ "0.35": {
+  "replicates": 100,
+  "P(any primary test passes)": 0.83,
+  "P(any P1 test passes)": 0.5,
+  "P(any P2 test passes)": 0.11,
+  "P(any P3 test passes)": 0.82,
+  "mean share of tests passing": 0.12333333333333334,
+  "share of tests meeting c1_effect": 0.36433333333333334,
+  "share of tests meeting c2_holm": 0.22266666666666668,
+  "share of tests meeting c3_ci": 0.18733333333333332,
+  "share of tests meeting c4_variants": 0.38466666666666666,
+  "share of tests meeting c5_episodes": 0.822,
+  "share of tests labelled underpowered": 0.47333333333333333,
+  "median V0 skill by family": {
+   "P1": -0.0009,
+   "P2": -0.0035,
+   "P3": 0.1019
+  },
+  "median MDE by family": {
+   "P1": 0.0409,
+   "P2": 0.0456,
+   "P3": 0.1267
+  }
+ },
+ "0.5": {
+  "replicates": 100,
+  "P(any primary test passes)": 0.83,
+  "P(any P1 test passes)": 0.56,
+  "P(any P2 test passes)": 0.18,
+  "P(any P3 test passes)": 0.82,
+  "mean share of tests passing": 0.15466666666666667,
+  "share of tests meeting c1_effect": 0.44,
+  "share of tests meeting c2_holm": 0.28,
+  "share of tests meeting c3_ci": 0.23933333333333334,
+  "share of tests meeting c4_variants": 0.44866666666666666,
+  "share of tests meeting c5_episodes": 0.822,
+  "share of tests labelled underpowered": 0.484,
+  "median V0 skill by family": {
+   "P1": 0.0021,
+   "P2": 0.0002,
+   "P3": 0.1201
+  },
+  "median MDE by family": {
+   "P1": 0.0455,
+   "P2": 0.0477,
+   "P3": 0.1208
+  }
+ }
+}

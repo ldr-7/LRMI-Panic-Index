@@ -7,6 +7,9 @@ Stages (run in order):
   size   full pass rule on null signals from a different generator (circular shift) -> output/size_*.csv
   power  full pass rule with planted vol effects of several sizes                   -> output/power_*.csv
 """
+import os
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")          # one BLAS thread per worker; 4 workers on 4 cores
 import argparse, json, multiprocessing as mp, pathlib, time
 import numpy as np
 import pandas as pd
@@ -99,10 +102,19 @@ def summarize(all_df, label):
     return out
 
 
+def _pmap(fn, jobs, label):
+    out, t = [], time.time()
+    with mp.get_context("fork").Pool(4) as pool:
+        for k, r in enumerate(pool.imap_unordered(fn, jobs), 1):
+            out.append(r)
+            if k % 10 == 0 or k == len(jobs):
+                print(f"{label}: {k}/{len(jobs)} in {time.time() - t:.0f}s", flush=True)
+    return out
+
+
 def stage_size(R):
     t = time.time()
-    with mp.get_context("fork").Pool(4) as pool:
-        dfs = pool.map(_size_one, range(R), chunksize=2)
+    dfs = _pmap(_size_one, list(range(R)), "size")
     all_df = pd.concat(dfs)
     all_df.to_csv(OUT / "size_tests.csv", index=False)
     s = summarize(all_df, f"SIZE ({time.time() - t:.0f}s)")
@@ -126,8 +138,7 @@ def _power_one(args):
 def stage_power(kappas, R):
     t = time.time()
     jobs = [(k, i) for k in kappas for i in range(R)]
-    with mp.get_context("fork").Pool(4) as pool:
-        dfs = pool.map(_power_one, jobs, chunksize=1)
+    dfs = _pmap(_power_one, jobs, "power")
     all_df = pd.concat(dfs)
     all_df.to_csv(OUT / "power_tests.csv", index=False)
     summ = {}

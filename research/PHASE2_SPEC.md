@@ -1,6 +1,6 @@
 # Phase 2 test specification: Panic Index
 
-Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run; real tests NOT run.**
+Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run (section 7d); smaller primary set proposed, awaiting approval; real tests NOT run.**
 Snapshot: `research/data/*_20261208.*` (last session 2026-12-08). All code runs from the snapshot.
 Harness: `research/phase2_lib.py`. Simulations: `research/phase2_sim.py`. Tests: `tests/test_phase2_lib.py`.
 
@@ -166,6 +166,39 @@ Otherwise the test **FAILS**. A failure is labelled **"FAIL (underpowered)"** wh
 - Simulations use 999 bootstrap resamples instead of 5,000.
 
 **Shrinking the primary set.** If a family cannot detect an effect at its minimum meaningful skill (pass rate below 50% at the κ whose median skill is at least the threshold), a smaller primary set will be proposed to the user before the real run. The Holm family shrinks with it.
+
+### 7d. Size and power results (2026-12-09; outputs in `research/output/`)
+
+**Size (R = 200):**
+- False pass rate is 0/200 overall and in every family.
+- Raw null p-values are close to uniform: 4.3% of test-replicates are below 0.05 and 9.3% below 0.10.
+- The 30-test rule is conservative, not miscalibrated.
+
+**Power (R = 100 per κ):** pass rate per test. The column in parentheses is the median V0 skill.
+
+| Test group | κ=0.1 | κ=0.2 | κ=0.35 | κ=0.5 |
+|---|---|---|---|---|
+| P1 h5 (6 tests) | 0.00 (−0.1%) | 0.05 (0.3%) | 0.16 (1.0%) | 0.23 (1.5%) |
+| P1 h21 / h63 (12) | 0.00 | 0.00 | ≤0.01 | ≤0.03 |
+| P2 h21 (3) | 0.00 | 0.00 | 0.04 (0.1%) | 0.07 (0.7%) |
+| P2 h63 (3) | 0.00 | 0.00 | 0.00 | 0.00 |
+| P3 h21 (3) | 0.11 (2.0%) | 0.46 (7.6%) | 0.68 (13.9%) | 0.74 (16.2%) |
+| P3 h63 (3) | 0.02 | 0.06 (3.8%) | 0.20 (6.7%) | 0.24 (7.7%) |
+
+- The episode criterion (N_ep ≥ 8) failed in about 18% of replicates because surrogate signals had too few episodes. The real signal has 11 completed episodes overlapping the 2013+ evaluation window (signal only, no outcomes used).
+- Conditional on N_ep ≥ 8, P3 h21 passes 54% / 83% / 91% at κ = 0.2 / 0.35 / 0.5.
+
+**Applying the shrink rule:**
+- P1 is underpowered. Its median skill reaches the 1% threshold only at h5 with κ ≥ 0.35, where the pass rate is 19% (conditional on N_ep ≥ 8). Median MDE is 2.8–10%.
+- P2 is underpowered. Its median skill never reaches 2%. Median MDE is 3.2–7.8%.
+- P3 h63 is underpowered: 7–24% pass rate at κ where median skill ≥ 2%.
+- P3 h21 is adequately powered. It passes 54% at κ = 0.2, rising to 91% at κ = 0.5, conditional on N_ep ≥ 8. QQQ is the weakest asset (13% / 41% at κ = 0.2 / 0.35).
+
+**Proposed primary set (PENDING user approval):**
+- P3 h21 for SPY, QQQ and IWM (3 tests, Holm over 3). Thresholds and other criteria are unchanged.
+- Re-scored from the saved simulations: size is 1/200 any-pass; power is 30% / 74% / 82% / 82% any-pass at κ = 0.1 / 0.2 / 0.35 / 0.5.
+- All other former primary tests become exploratory.
+- Caveat: the power check plants only a volatility mechanism. P1/P2 might detect other mechanisms, but they cannot detect a vol effect even when P3 shows a 14–16% skill.
 
 ## 8. Exploratory tests
 
