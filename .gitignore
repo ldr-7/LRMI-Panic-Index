@@ -21,3 +21,7 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Simulation scratch logs
+research/output/*_log.txt
+research/output/sims_done.txt

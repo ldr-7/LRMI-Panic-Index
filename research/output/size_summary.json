@@ -1,0 +1,24 @@
+{
+ "replicates": 200,
+ "P(any primary test passes)": 0.0,
+ "P(any P1 test passes)": 0.0,
+ "P(any P2 test passes)": 0.0,
+ "P(any P3 test passes)": 0.0,
+ "mean share of tests passing": 0.0,
+ "share of tests meeting c1_effect": 0.06483333333333334,
+ "share of tests meeting c2_holm": 0.0,
+ "share of tests meeting c3_ci": 0.006,
+ "share of tests meeting c4_variants": 0.0485,
+ "share of tests meeting c5_episodes": 0.906,
+ "share of tests labelled underpowered": 0.3893333333333333,
+ "median V0 skill by family": {
+  "P1": -0.0058,
+  "P2": -0.0099,
+  "P3": -0.0084
+ },
+ "median MDE by family": {
+  "P1": 0.0396,
+  "P2": 0.0549,
+  "P3": 0.051
+ }
+}

@@ -1,0 +1,16 @@
+## New inputs
+
+MOVE (Yahoo): 2006-01-03 to 2026-12-08, 5175 obs; missing NYSE sessions 91 (by year {2006: 1, 2007: 2, 2008: 1, 2009: 2, 2010: 2, 2011: 2, 2012: 6, 2013: 16, 2014: 13, 2015: 5, 2016: 10, 2017: 8, 2018: 8, 2019: 2, 2020: 2, 2021: 2, 2022: 2, 2023: 1, 2024: 2, 2025: 2, 2026: 2}); off-session rows 0; identical consecutive 71, runs of 3+ identical 4, longest run 3; |daily change| > 8 sd: 1
+IEI adj_close (Yahoo): 2007-01-11 to 2026-12-08, 5009 obs; missing NYSE sessions 0 (by year {}); off-session rows 0; identical consecutive 73, runs of 3+ identical 0, longest run 2; |daily change| > 8 sd: 0
+BAA10Y (FRED, Moody's Baa minus 10Y, investment grade): 2006-01-03 to 2026-12-07, 5231 obs; missing NYSE sessions 42 (by year {2006: 1, 2007: 2, 2008: 2, 2009: 2, 2010: 2, 2011: 2, 2012: 2, 2013: 2, 2014: 2, 2015: 2, 2016: 2, 2017: 2, 2018: 2, 2019: 2, 2020: 2, 2021: 3, 2022: 2, 2023: 1, 2024: 2, 2025: 2, 2026: 3}); off-session rows 7; identical consecutive 999, runs of 3+ identical 165, longest run 7; |daily change| > 8 sd: 2
+MOVE largest daily changes: {'2020-03-10': 40.0, '2020-03-09': 38.5, '2008-09-15': 34.9, '2008-10-14': 34.2, '2023-03-13': 33.5}
+No official or second free source for MOVE history was found (ICE does not publish one), so MOVE values cannot be cross-checked.
+
+## Fixed index (panic_core, Cboe VIX/SKEW, NYSE calendar) vs Phase 1 backtest series (Yahoo, inner join)
+
+warning: VIX: dropped 34 row(s) outside NYSE sessions: 2026-05-25, 2026-06-19, 2026-07-03, 2026-09-07, 2026-11-26
+warning: SKEW: missing on 5 NYSE session(s); those sessions are flagged missing: 2011-02-09, 2017-09-14, 2018-12-03, 2019-07-05, 2024-11-29
+fixed core, Cboe inputs: valid sessions 4884, flagged missing 5; corr with Phase 1 composite 0.9966; top-decile disagreements 35 of 4571; today composite +1.204, percentile 95.27
+fixed core, Yahoo inputs: valid sessions 4826, flagged missing 63; corr with Phase 1 composite 0.9977; top-decile disagreements 30 of 4575; today composite +1.203, percentile 95.30
+First valid percentile (fixed core, Cboe): 2008-07-02
+Since 2026-10-14: 39 sessions, 27 at/above 90th; current run at/above 90th: 16
