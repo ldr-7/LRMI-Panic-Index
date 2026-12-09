@@ -4,278 +4,121 @@ US Panic Index Dashboard
 ========================
 A composite market stress indicator displayed in a Bloomberg Terminal aesthetic.
 
-Components (equally weighted):
-  1. Equity Volatility   – VIX Index (^VIX)
-  2. Treasury Volatility  – Rolling 20-day std-dev of TLT returns (MOVE proxy)
-  3. Credit Stress        – Inverted HYG price Z-score (high-yield spread proxy)
-  4. Equity Tail Risk     – CBOE SKEW Index (^SKEW)
+Components (equally weighted, see panic_core.py for the frozen specification):
+  1. Equity Volatility    – Cboe VIX (official Cboe history)
+  2. Treasury Volatility  – 20-session realized vol of TLT returns (MOVE proxy)
+  3. Credit Stress        – Inverted HYG dividend-adjusted price Z-score
+  4. Equity Tail Risk     – Cboe SKEW (official Cboe history)
 
-Methodology:
-  • Fetch ~2 years of daily data for each ticker.
-  • Compute 252-day rolling Z-scores for each series.
-  • Average the Z-scores into a Composite Stress Score.
-  • Min-max scale the composite to a 0–10 range over the full history.
-  • Plot the last ~1 year (Feb 2025 → Feb 2026) in Bloomberg style.
+The plotted value is the expanding percentile of the composite: on each day, the share of all
+prior valid days (since 2008) with a lower or equal composite. It uses only data available that day.
+Days on which any input is missing are left blank rather than averaged from a partial set.
 """
-
-import warnings
-warnings.filterwarnings("ignore")
-
+import argparse
 import datetime as dt
-import numpy as np
-import pandas as pd
-import yfinance as yf
+import warnings
+
 import matplotlib
-matplotlib.use("Agg")  # headless backend
-import matplotlib.pyplot as plt
+matplotlib.use("Agg")
 import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
+import pandas as pd
 
+import panic_core as pc
 
-# ── 1. CONFIGURATION ────────────────────────────────────────────────────────
-
-TICKERS = {
-    "VIX":  "^VIX",   # equity volatility
-    "TLT":  "TLT",    # treasury vol proxy (we'll derive rolling vol)
-    "HYG":  "HYG",    # credit stress (inverted)
-    "SKEW": "^SKEW",  # tail-risk
-}
-
-ROLLING_WINDOW = 252        # 1-year rolling Z-score window
-TLT_VOL_WINDOW = 20         # 20-day rolling std-dev for MOVE proxy
-LOOKBACK_YEARS = 2          # data fetch window
-
-# Display window
-DISPLAY_START = "2025-02-06"
-DISPLAY_END   = "2026-02-06"
-
-# Stress threshold line
-STRESS_LEVEL = 9.2
-
+HISTORY_START = pc.SPEC["history_start"]
+STRESS_PERCENTILE = 90.0
 OUTPUT_FILE = "us_panic_index.png"
 
 
-# ── 2. DATA FETCHING ────────────────────────────────────────────────────────
-
-def fetch_data() -> pd.DataFrame:
-    """Download price data from Yahoo Finance and return a combined DataFrame."""
-    end_date   = dt.date.today() + dt.timedelta(days=1)
-    start_date = end_date - dt.timedelta(days=int(365.25 * LOOKBACK_YEARS) + 60)
-
-    frames = {}
-    for name, ticker in TICKERS.items():
-        print(f"  Fetching {name} ({ticker}) …")
-        try:
-            df = yf.download(ticker, start=start_date, end=end_date,
-                             progress=False, auto_adjust=True)
-            if df.empty:
-                print(f"    ⚠ No data for {ticker}")
-                continue
-            # Handle multi-level columns from yfinance
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            frames[name] = df["Close"].squeeze()
-        except Exception as e:
-            print(f"    ⚠ Error fetching {ticker}: {e}")
-    
-    combined = pd.DataFrame(frames)
-    combined.index = pd.to_datetime(combined.index)
-    combined = combined.sort_index()
-    return combined
-
-
-# ── 3. PANIC INDEX CALCULATION ───────────────────────────────────────────────
-
-def compute_panic_index(raw: pd.DataFrame) -> pd.Series:
-    """
-    Build the composite Panic Index (0-10 scale).
-
-    Steps:
-      1. Derive component series (TLT → rolling vol, HYG → inverted).
-      2. Compute 252-day rolling Z-scores.
-      3. Average Z-scores.
-      4. Min-max scale to [0, 10] within the display window.
-    """
-    components = pd.DataFrame(index=raw.index)
-
-    # --- VIX: use directly (higher = more stress) ---
-    if "VIX" in raw.columns:
-        components["VIX"] = raw["VIX"]
-
-    # --- TLT → MOVE proxy: 20-day rolling std-dev of log returns ---
-    if "TLT" in raw.columns:
-        tlt_ret = np.log(raw["TLT"] / raw["TLT"].shift(1))
-        components["MOVE_proxy"] = tlt_ret.rolling(TLT_VOL_WINDOW).std() * np.sqrt(252)
-
-    # --- HYG: invert (lower price = wider spreads = more stress) ---
-    if "HYG" in raw.columns:
-        components["HYG_inv"] = -raw["HYG"]  # invert so higher = more stress
-
-    # --- SKEW: use directly (higher = more tail risk) ---
-    if "SKEW" in raw.columns:
-        components["SKEW"] = raw["SKEW"]
-
-    # Rolling Z-scores (clipped to ±3 to prevent single-event domination)
-    z_scores = pd.DataFrame(index=components.index)
-    for col in components.columns:
-        series = components[col].dropna()
-        roll_mean = series.rolling(ROLLING_WINDOW, min_periods=60).mean()
-        roll_std  = series.rolling(ROLLING_WINDOW, min_periods=60).std()
-        z = (series - roll_mean) / roll_std
-        z = z.clip(-3, 3)  # standard practice to bound extreme outliers
-        z_scores[col] = z
-
-    # Composite: average of available Z-scores
-    composite = z_scores.mean(axis=1)
-
-    # Min-max scale to 0–10 using the display window for scaling
-    # This ensures the full 0-10 range is utilised in the visible chart
-    display_mask = (composite.index >= pd.Timestamp(DISPLAY_START)) & \
-                   (composite.index <= pd.Timestamp(DISPLAY_END))
-    display_composite = composite.loc[display_mask].dropna()
-
-    if len(display_composite) > 0:
-        c_min = display_composite.min()
-        c_max = display_composite.max()
-    else:
-        c_min = composite.min()
-        c_max = composite.max()
-
-    if c_max == c_min:
-        panic = composite * 0 + 5  # flat fallback
-    else:
-        panic = 10.0 * (composite - c_min) / (c_max - c_min)
-
-    # Clip to 0-10 range
-    panic = panic.clip(0, 10)
-    panic.name = "US Panic Index"
-    return panic
-
-
-# ── 4. CHART RENDERING (Bloomberg Style) ────────────────────────────────────
-
-def render_chart(panic: pd.Series, output: str = OUTPUT_FILE):
-    """Generate a Bloomberg-terminal-style chart and save to *output*."""
-
-    # Trim to display window
-    mask = (panic.index >= pd.Timestamp(DISPLAY_START)) & \
-           (panic.index <= pd.Timestamp(DISPLAY_END))
-    series = panic.loc[mask].dropna()
-
-    if series.empty:
+def render_chart(frame: pd.DataFrame, start, end, output: str = OUTPUT_FILE):
+    window = frame.loc[start:end]
+    series = window["percentile"] * 100
+    valid = series.dropna()
+    if valid.empty:
         print("No data in the display window — chart not generated.")
         return
 
-    # Summary statistics for the visible window
-    stat_high  = series.max()
-    stat_low   = series.min()
-    stat_avg   = series.mean()
-    stat_last  = series.iloc[-1]
-    stat_std   = series.std()
+    stat_high, stat_low, stat_avg, stat_last = valid.max(), valid.min(), valid.mean(), valid.iloc[-1]
+    n_missing = int(window["missing_input"].sum())
 
-    # ── Figure setup ──
     fig, ax = plt.subplots(figsize=(14, 7.5), facecolor="#000000")
     ax.set_facecolor("#000000")
+    ax.plot(series.index, series.values, color="#FFFFFF", linewidth=1.5, solid_capstyle="round")
+    ax.axhline(y=STRESS_PERCENTILE, color="#FF0000", linewidth=1.0, linestyle="-")
+    for d in window.index[window["missing_input"]]:
+        ax.axvline(d, color="#555555", linewidth=0.8, linestyle=":")
 
-    # ── Plot the panic line ──
-    ax.plot(series.index, series.values,
-            color="#FFFFFF", linewidth=1.5, solid_capstyle="round")
-
-    # ── Red stress threshold ──
-    ax.axhline(y=STRESS_LEVEL, color="#FF0000", linewidth=1.0, linestyle="-")
-
-    # ── Grid ──
     ax.grid(True, which="major", color="#333333", linewidth=0.5, linestyle=":")
-    ax.tick_params(axis="both", which="minor", length=0)
-
-    # ── Y-axis (right side, 0.5 increments) ──
     ax.yaxis.set_label_position("right")
     ax.yaxis.tick_right()
-    ax.set_ylim(1.0, 10.0)
-    ax.yaxis.set_major_locator(mticker.MultipleLocator(0.5))
-    ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f"))
+    ax.set_ylim(0, 100)
+    ax.yaxis.set_major_locator(mticker.MultipleLocator(10))
+    ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.0f"))
     ax.tick_params(axis="y", colors="#CCCCCC", labelsize=9, direction="in")
-
-    # ── X-axis formatting ──
     ax.xaxis.set_major_locator(mdates.MonthLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
     ax.tick_params(axis="x", colors="#CCCCCC", labelsize=9)
-
-    # Remove tick marks but keep labels
     ax.tick_params(axis="both", length=0)
-
-    # Spine colours
     for spine in ax.spines.values():
         spine.set_color("#444444")
 
-    # ── Title (top centre, Bloomberg style) ──
-    ax.set_title("Panic Index", fontsize=14, color="#CCCCCC",
+    ax.set_title("Panic Index (percentile vs. history since 2008)", fontsize=14, color="#CCCCCC",
                  fontfamily="sans-serif", fontweight="normal", pad=20)
+    fig.text(0.09, 0.945, f"\u251C-{valid.index[0].strftime('%-d%b%Y')}\u2014",
+             fontsize=9, color="#CCCCCC", fontfamily="monospace", ha="left", va="top")
+    fig.text(0.91, 0.945, f"\u2014{valid.index[-1].strftime('%-d%b%Y')}-\u2524",
+             fontsize=9, color="#CCCCCC", fontfamily="monospace", ha="right", va="top")
 
-    # ── Date range labels (top-left / top-right) ──
-    date_start_label = series.index[0].strftime("%-d%b%Y")
-    date_end_label   = series.index[-1].strftime("%-d%b%Y")
-
-    fig.text(0.09, 0.945, f"\u251C-{date_start_label}\u2014",
-             fontsize=9, color="#CCCCCC", fontfamily="monospace",
-             ha="left", va="top")
-    fig.text(0.91, 0.945, f"\u2014{date_end_label}-\u2524",
-             fontsize=9, color="#CCCCCC", fontfamily="monospace",
-             ha="right", va="top")
-
-    # ── Bottom legend & stats (Bloomberg footer style) ──
-    # Two-row footer: Row 1 = legend line + labels, Row 2 = values
-    footer_base = 0.065
-    row_gap = 0.025
-    lx = 0.10  # left margin for footer
-
-    # Row 1: legend swatch + "US Panic Index <last>" ... then header labels
-    fig.text(lx, footer_base, "\u2014",
-             fontsize=12, color="#FFFFFF", fontfamily="monospace",
+    footer_base, row_gap, lx = 0.065, 0.025, 0.10
+    fig.text(lx, footer_base, "\u2014", fontsize=12, color="#FFFFFF", fontfamily="monospace",
              ha="left", va="center", fontweight="bold")
-    fig.text(lx + 0.02, footer_base,
-             f" US Panic Index  {stat_last:.2f}",
-             fontsize=9, color="#CCCCCC", fontfamily="monospace",
-             ha="left", va="center")
-
-    # Header labels for stats
-    header_x_start = 0.40
-    headers = ["High", "Low", "Avg.", "Last", "StdDev"]
-    header_spacing = 0.105
-    for i, h in enumerate(headers):
-        fig.text(header_x_start + i * header_spacing, footer_base, h,
-                 fontsize=9, color="#CCCCCC", fontfamily="monospace",
-                 ha="center", va="center")
-
-    # Row 2: stat values underneath the header labels
-    values = [f"{stat_high:.2f}", f"{stat_low:.2f}", f"{stat_avg:.1f}",
-              f"{stat_last:.2f}", f"{stat_std:.0f}"]
-    for i, v in enumerate(values):
-        fig.text(header_x_start + i * header_spacing, footer_base - row_gap, v,
-                 fontsize=9, color="#CCCCCC", fontfamily="monospace",
-                 ha="center", va="center")
+    fig.text(lx + 0.02, footer_base, f" US Panic Index  {stat_last:.1f}th pct",
+             fontsize=9, color="#CCCCCC", fontfamily="monospace", ha="left", va="center")
+    if n_missing:
+        fig.text(lx + 0.02, footer_base - row_gap, f" {n_missing} session(s) missing input (dotted)",
+                 fontsize=8, color="#888888", fontfamily="monospace", ha="left", va="center")
+    headers = ["High", "Low", "Avg.", "Last", "Composite"]
+    values = [f"{stat_high:.1f}", f"{stat_low:.1f}", f"{stat_avg:.1f}", f"{stat_last:.1f}",
+              f"{window['composite'].dropna().iloc[-1]:+.2f}"]
+    for i, (hdr, v) in enumerate(zip(headers, values)):
+        x = 0.40 + i * 0.105
+        fig.text(x, footer_base, hdr, fontsize=9, color="#CCCCCC", fontfamily="monospace", ha="center", va="center")
+        fig.text(x, footer_base - row_gap, v, fontsize=9, color="#CCCCCC", fontfamily="monospace", ha="center", va="center")
 
     plt.subplots_adjust(left=0.05, right=0.94, top=0.90, bottom=0.14)
-
     fig.savefig(output, dpi=180, facecolor="#000000", bbox_inches="tight")
     plt.close(fig)
     print(f"\n✓ Chart saved → {output}")
 
 
-# ── 5. MAIN ─────────────────────────────────────────────────────────────────
-
 def main():
+    today = dt.date.today()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--end", default=today.isoformat(), help="last date shown (default: today)")
+    ap.add_argument("--days", type=int, default=365, help="calendar days shown (default: 365)")
+    ap.add_argument("--output", default=OUTPUT_FILE)
+    args = ap.parse_args()
+    end = pd.Timestamp(args.end)
+    start = end - pd.Timedelta(days=args.days)
+
     print("US Panic Index Dashboard")
     print("=" * 40)
+    print("\n[1/3] Downloading market data (Cboe VIX/SKEW, Yahoo adjusted TLT/HYG) …")
+    raw = pc.fetch_live(HISTORY_START, end + pd.Timedelta(days=1))
 
-    print("\n[1/3] Downloading market data …")
-    raw = fetch_data()
+    print("\n[2/3] Computing Panic Index …")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", pc.PanicDataWarning)
+        frame, _ = pc.build(raw)
+    for w in caught:
+        print(f"  ⚠ {w.message}")
+    last = frame.dropna(subset=["percentile"]).iloc[-1]
+    print(f"  Last valid session {last.name.date()}: composite {last.composite:+.3f}, percentile {last.percentile * 100:.1f}")
 
-    print(f"\n[2/3] Computing Panic Index ({len(raw)} trading days) …")
-    panic = compute_panic_index(raw)
-
-    print(f"\n[3/3] Rendering Bloomberg-style chart …")
-    render_chart(panic)
+    print("\n[3/3] Rendering Bloomberg-style chart …")
+    render_chart(frame, start, end, args.output)
 
 
 if __name__ == "__main__":
