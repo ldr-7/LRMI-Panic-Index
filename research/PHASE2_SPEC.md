@@ -1,7 +1,10 @@
 # Phase 2 test specification: Panic Index
 
-Status: **DRAFT, awaiting approval. No Phase 2 test has been run.**
+Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run; real tests NOT run.**
 Snapshot: `research/data/*_20261208.*` (last session 2026-12-08). All code runs from the snapshot.
+Harness: `research/phase2_lib.py`. Simulations: `research/phase2_sim.py`. Tests: `tests/test_phase2_lib.py`.
+
+Thresholds and primary tests are frozen. They may change only before the real run, and only with the user's approval. Changes made after real results are seen are not allowed.
 
 ## 1. Frozen primary index (spec P0)
 
@@ -59,6 +62,9 @@ Model families are fixed in advance, with no tuning:
 - **R**: linear quantile regression at τ = 0.05 and 0.10, scored by pinball loss.
 - **DD**: OLS, scored by squared error.
 - **RV**: OLS on log RV with log-transformed vol features (HAR-log), scored by squared error of log RV. QLIKE is reported as a secondary score.
+  - Vol features and the target are floored at 0.5% annualized before taking logs; VIX enters as log(VIX/100). The percentile P enters untransformed.
+- All features are standardized with the training window's mean and standard deviation. QR is fit with `statsmodels` QuantReg (max 1,000 iterations).
+- B3 and M are always scored on identical dates: those where every B3 feature, P and the target exist.
 
 ## 5. Primary tests (30)
 
@@ -86,15 +92,45 @@ Effect size: **skill = 1 − mean loss(M) / mean loss(B3)** on out-of-sample dat
 
 Completed stress episodes in the 2013+ evaluation window: 10 (9 without 2020). An episode starts when the percentile crosses 90 and ends when it falls below 50.
 
+**2013–2026 is previously examined data, not a clean holdout.** Before this spec existed, the earlier chat analysis (2026-12-08) looked at forward SPY/QQQ/IWM returns, drawdowns and volatility by percentile bucket over 2008–2026. The index design itself (components, windows, clip) was also chosen by people who had seen this history. Results on 2013–2026 are therefore pseudo-out-of-sample. The only clean holdout is the forward log (section 10), from 2026-12-09 onward.
+
 ## 7. Inference and pass/fail rules
 
 **Loss differential**: d_t = loss(B3)_t − loss(M)_t on out-of-sample dates.
 
-**Bootstraps:**
-- **Block bootstrap (primary)**: moving blocks of length max(21, 2h) sessions (42 for h = 5 and 21; 126 for h = 63), 5,000 resamples. Gives a 95% percentile CI for skill, plus a one-sided p-value from the recentred distribution of mean d.
-- **Episode bootstrap**: split the evaluation dates into stress segments (episode start to episode end + h) and calm segments, then resample segments with replacement within each type. 5,000 resamples, 95% CI for skill.
+### 7a. P-values: null bootstrap that refits everything
 
-**Multiple testing**: Holm–Bonferroni across the 30 primary tests, family-wise error rate 5%.
+**Why the usual tests fail here.** M nests B3: it is B3 plus one regressor. Under the null that P adds nothing, M still estimates a coefficient on P, and that estimation noise makes M's out-of-sample loss slightly *worse* than B3's on average. So the loss differential is centred below zero under the null, and Diebold–Mariano-type t-tests on d_t are badly undersized (Clark and McCracken 2001).
+- Clark and West (2007) fix this for squared error by adding back (f_B − f_M)², the expected penalty from the extra parameter.
+- That correction is derived for squared error. There is no established equivalent for pinball loss, so applying CW to the quantile family would be improper.
+- Overlapping h-day targets also make d_t strongly autocorrelated.
+
+**Method (all three families).**
+- Under H0, P is independent of the targets given the B3 features.
+- Generate B = 1,999 surrogate signals that satisfy H0 but keep P's persistence and its correlation with VIX: S = a + b·VIX_t + e*_t.
+  - a and b come from regressing P on VIX.
+  - e* is an amplitude-adjusted Fourier surrogate (AAFT) of the regression residual, which keeps its autocorrelation and its marginal values but scrambles its timing.
+- Run the **entire** V0 walk-forward for each surrogate: same splits, annual refits, standardization and targets. Record its skill.
+- p_j = (1 + #{null skill_j ≥ observed skill_j}) / (B + 1), one-sided.
+
+**Why this is valid.**
+- The null distribution contains exactly the effects that break analytic tests: estimation noise in the nested coefficient, recursive refits, and the overlap and heteroskedasticity of the real targets, which are reused unchanged.
+- The surrogate keeps P's serial dependence, so the null skill has the right dispersion.
+- With B = 1,999 the smallest attainable p is 0.0005, below the strictest Holm threshold 0.05/30 = 0.00167.
+
+**Stated assumptions.**
+- Surrogates match P's correlation with VIX (0.43 vs 0.42) and its autocorrelation at lags 1–21, but are more persistent at lag 63 (0.41 vs 0.31). See `output/surrogate_diagnostics.csv`.
+- A surrogate is a linear function of VIX plus noise. If the real P helps only because it is a nonlinear function of VIX, that counts as "P adds something", and the index gets credit for it.
+
+**Cross-check, reported but not part of the pass rule**: Clark–West with Newey–West HAC (lag h) for the squared-error families P2 and P3.
+
+**Multiple testing**: Holm–Bonferroni across the 30 null-bootstrap p-values, family-wise error rate 5%.
+
+### 7b. Confidence intervals
+
+These hold the fitted forecasts fixed and measure the sampling variability of the out-of-sample loss difference. They are stability conditions, not the significance test.
+- **Block bootstrap**: moving circular blocks of length max(21, 2h) sessions (42 for h = 5 and 21; 126 for h = 63), 5,000 resamples, 95% percentile CI for skill.
+- **Episode bootstrap**: split the evaluation dates into stress segments (episode start to episode end + h) and calm segments, then resample segments with replacement within each type. 5,000 resamples, 95% CI.
 
 **Minimum detectable effect**: MDE = (z at 1 − 0.05/30 + z at 0.80) × bootstrap SE of skill. This is the smallest skill the test could detect with 80% power.
 
@@ -104,13 +140,32 @@ Completed stress episodes in the 2013+ evaluation window: 10 (9 without 2020). A
 
 A primary test **PASSES** only if all of the following hold:
 1. Skill in V0 ≥ the minimum meaningful skill.
-2. Holm-adjusted block-bootstrap p < 0.05.
+2. Holm-adjusted null-bootstrap p < 0.05 (section 7a).
 3. The 95% CI lower bound is > 0 under **both** the block and the episode bootstrap.
 4. Skill is > 0 in all four sample variants V0–V3.
 5. N_ep ≥ 8.
 6. All of the above hold with next-close entry.
 
 Otherwise the test **FAILS**. A failure is labelled **"FAIL (underpowered)"** when the block CI lower bound is ≤ 0 but its upper bound is ≥ the minimum meaningful skill, meaning the data cannot rule out a useful effect.
+
+### 7c. Size and power checks (run before the real tests; never use the real signal's out-of-sample results)
+
+**Size check.**
+- Draw R = 200 null signals from a *different* generator than the p-value null: a circular shift of the same VIX residual by a random offset of at least 252 sessions.
+- Each is a + b·VIX + shifted residual, so it keeps the exact autocorrelation and correlation with VIX but has no true effect.
+- Apply the complete pass rule (all 4 variants, both bootstraps, Holm, episodes), with the episodes defined from the null signal's own expanding percentile.
+- Report the false pass rate: the share of replicates where any primary test passes, by family and by criterion.
+
+**Power check.**
+- Use a shifted-residual null signal S with standardized residual z.
+- Plant a known volatility effect in all three ETFs' real daily returns: r'_u = r_u · exp(κ·z_(u−1) − κ²).
+- The signal known at close u−1 scales the next day's volatility. Because z is persistent, it predicts h-day tails, drawdowns and realized vol. The trailing-RV benchmark features absorb part of the effect, as they would in reality.
+- κ ∈ {0.1, 0.2, 0.35, 0.5} (one standard deviation of z multiplies daily vol by roughly 1.1–1.3), R = 100 per κ.
+- The benchmark is refit on the modified returns, and the full pass rule is applied. Report the pass rate per family and the median skill achieved, so κ can be read in skill units.
+- Limitation: power-check p-values use the null distribution computed on unmodified returns.
+- Simulations use 999 bootstrap resamples instead of 5,000.
+
+**Shrinking the primary set.** If a family cannot detect an effect at its minimum meaningful skill (pass rate below 50% at the κ whose median skill is at least the threshold), a smaller primary set will be proposed to the user before the real run. The Holm family shrinks with it.
 
 ## 8. Exploratory tests
 
@@ -141,7 +196,25 @@ One table, one row per test:
 
 | Test | Target | Effect (skill %) | 95% CI block | 95% CI episode | N_ep | N_eff | vs B3 | vs B0 | MDE | p raw | p adj | V0–V3 signs | PASS/FAIL |
 
-Then a plain verdict, using this decision mapping:
-- **Any P1 or P2 test passes** for an asset: the index earns a role in tail-risk sizing for that asset. The verdict states the model-implied 5% quantile and drawdown today versus B3.
-- **Only P3 passes**: the index improves volatility forecasts. Any trading implication needs the exploratory implied-vs-forecast comparison and is labelled exploratory.
-- **Nothing passes**: no decision changes. The index stays descriptive.
+Then a plain verdict.
+
+### Decision rule (fixed before the real run)
+
+| Outcome | Decision |
+|---|---|
+| A **volatility (P3) or drawdown (P2)** primary test passes | The index **may inform position size** for that asset. The verdict states today's M versus B3 forecast |
+| A **tail-quantile (P1)** primary test passes | Treated like drawdown: may inform position size. *P1 was added to the user's rule here; confirm* |
+| Only exploratory results pass | **Monitor, no capital change** |
+| Primary tests fail and are labelled underpowered | **Display as context, claim no edge** |
+| Primary tests fail clearly (not underpowered) | **Drop it from risk decisions** |
+
+If outcomes differ across families, the strongest applicable row applies per asset. Exploratory results never override a primary failure.
+
+## 10. Forward log (clean holdout)
+
+`research/forward_log.py append` writes one row per completed NYSE session to `research/forward_log.csv`.
+- **Contents**: session, the four raw inputs, composite, percentile, missing flag, B3 and M forecasts for all 30 primary targets (P3 as annualized vol), git commit of the code, data sources, and the logging time.
+- **Forecast models**: refit on all samples whose target windows ended at least 5 sessions before the logged session (V0 training rule).
+- **Append-only**: rows are never backfilled or revised. A session already logged, or one earlier than the last logged session, is refused.
+- **Tamper evidence**: each row stores the SHA-256 of the file before that row was appended, and `forward_log.py verify` checks the whole chain.
+- **Use**: forward rows are scored only after their target windows complete. They are the only clean out-of-sample evidence.
