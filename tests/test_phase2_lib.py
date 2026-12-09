@@ -47,6 +47,29 @@ def test_holm_matches_definition():
     assert np.allclose(L.holm(p), [0.03, 0.06, 0.06, 0.02])
 
 
+def test_bh_matches_definition():
+    p = np.array([0.01, 0.04, 0.03, 0.005])
+    assert np.allclose(L.bh(p), [0.02, 0.04, 0.04, 0.02])
+
+
+def test_evaluate_holm_uses_primary_only_and_demoted_never_pass():
+    rng = np.random.default_rng(0)
+    n = 400
+    res = {}
+    for name in L.TEST_NAMES:
+        lb = rng.uniform(1, 2, n)
+        for v in L.VARIANTS:
+            res[(name, v)] = dict(ii=np.arange(n), lb=lb, lm=lb * 0.5)
+    pct = np.tile(np.r_[np.full(10, 0.95), np.full(10, 0.2)], n // 20)
+    null = np.zeros((99, len(L.TEST_NAMES)))
+    df = L.evaluate(res, pct, null, 200, rng, primary=L.PRIMARY)
+    prim = df.role == "primary"
+    assert prim.sum() == 3 and set(df.test[prim]) == set(L.PRIMARY)
+    assert np.allclose(df.p_holm[prim], 3 * 0.01)
+    assert df["pass"][prim].all()
+    assert not df["pass"][~prim].any() and df.meets_rule[~prim].any()
+
+
 def test_block_bootstrap_centred_on_point_estimate():
     rng = np.random.default_rng(0)
     lb = rng.exponential(1, 2000); lm = lb * 0.95

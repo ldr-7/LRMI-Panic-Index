@@ -1,6 +1,6 @@
 # Phase 2 test specification: Panic Index
 
-Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run (section 7d); smaller primary set proposed, awaiting approval; real tests NOT run.**
+Status: **Approved 2026-12-09 with additions (sections 7–7c, 9, 10). Size and power checks run (section 7d). Primary set reduced to the 3 P3 h21 tests and P1 set to monitoring only, both approved by the user 2026-12-09 before any real result was computed. This version is frozen for the real run.**
 Snapshot: `research/data/*_20261208.*` (last session 2026-12-08). All code runs from the snapshot.
 Harness: `research/phase2_lib.py`. Simulations: `research/phase2_sim.py`. Tests: `tests/test_phase2_lib.py`.
 
@@ -66,13 +66,18 @@ Model families are fixed in advance, with no tuning:
 - All features are standardized with the training window's mean and standard deviation. QR is fit with `statsmodels` QuantReg (max 1,000 iterations).
 - B3 and M are always scored on identical dates: those where every B3 feature, P and the target exist.
 
-## 5. Primary tests (30)
+## 5. Primary tests (3) and demoted tests (27)
 
-| Family | Assets × horizons × quantiles | Count |
-|---|---|---|
-| P1 Tail quantiles of R | 3 × {5, 21, 63} × {0.05, 0.10} | 18 |
-| P2 Max drawdown DD | 3 × {21, 63} | 6 |
-| P3 Realized vol RV | 3 × {21, 63} | 6 |
+**Primary (approved 2026-12-09 after the power check, section 7d):** P3 realized vol, h = 21, for SPY, QQQ and IWM. Holm and the MDE use m = 3.
+
+**Demoted to exploratory:** the other 27 of the original 30 tests. They are run with the same models, splits and null bootstrap. They are reported with raw p-values and Benjamini–Hochberg q-values across the 27, never with a PASS label, and cannot change the verdict.
+
+| Family | Assets × horizons × quantiles | Count | Role |
+|---|---|---|---|
+| P1 Tail quantiles of R | 3 × {5, 21, 63} × {0.05, 0.10} | 18 | demoted |
+| P2 Max drawdown DD | 3 × {21, 63} | 6 | demoted |
+| P3 Realized vol RV | 3 × {21} | 3 | **primary** |
+| P3 Realized vol RV | 3 × {63} | 3 | demoted |
 
 Effect size: **skill = 1 − mean loss(M) / mean loss(B3)** on out-of-sample dates, in %. Also reported: skill of M against B0, and skill of each benchmark against an unconditional model (historical quantile or mean of the training window).
 
@@ -90,7 +95,7 @@ Effect size: **skill = 1 − mean loss(M) / mean loss(B3)** on out-of-sample dat
 | V2 no crises | drops calendar years 2008 and 2020 | drops 2020; purge h sessions at each boundary |
 | V3 | V1 and V2 combined | as V2 |
 
-Completed stress episodes in the 2013+ evaluation window: 10 (9 without 2020). An episode starts when the percentile crosses 90 and ends when it falls below 50.
+Completed stress episodes in the 2013+ evaluation window: 11 (10 without 2020), counted from the signal alone. An episode starts when the percentile crosses 90 and ends when it falls below 50.
 
 **2013–2026 is previously examined data, not a clean holdout.** Before this spec existed, the earlier chat analysis (2026-12-08) looked at forward SPY/QQQ/IWM returns, drawdowns and volatility by percentile bucket over 2008–2026. The index design itself (components, windows, clip) was also chosen by people who had seen this history. Results on 2013–2026 are therefore pseudo-out-of-sample. The only clean holdout is the forward log (section 10), from 2026-12-09 onward.
 
@@ -124,7 +129,7 @@ Completed stress episodes in the 2013+ evaluation window: 10 (9 without 2020). A
 
 **Cross-check, reported but not part of the pass rule**: Clark–West with Newey–West HAC (lag h) for the squared-error families P2 and P3.
 
-**Multiple testing**: Holm–Bonferroni across the 30 null-bootstrap p-values, family-wise error rate 5%.
+**Multiple testing**: Holm–Bonferroni across the 3 primary null-bootstrap p-values, family-wise error rate 5%. (The original design used 30; the null distribution was computed for all 30 and is reused.)
 
 ### 7b. Confidence intervals
 
@@ -132,7 +137,7 @@ These hold the fitted forecasts fixed and measure the sampling variability of th
 - **Block bootstrap**: moving circular blocks of length max(21, 2h) sessions (42 for h = 5 and 21; 126 for h = 63), 5,000 resamples, 95% percentile CI for skill.
 - **Episode bootstrap**: split the evaluation dates into stress segments (episode start to episode end + h) and calm segments, then resample segments with replacement within each type. 5,000 resamples, 95% CI.
 
-**Minimum detectable effect**: MDE = (z at 1 − 0.05/30 + z at 0.80) × bootstrap SE of skill. This is the smallest skill the test could detect with 80% power.
+**Minimum detectable effect**: MDE = (z at 1 − 0.05/m + z at 0.80), with m = 3 for primary tests and 27 for demoted tests, × bootstrap SE of skill. This is the smallest skill the test could detect with 80% power.
 
 **Episode counts**: for each test, report N_ep (completed episodes overlapping its evaluation dates) and N_eff (out-of-sample dates / h).
 
@@ -194,7 +199,7 @@ Otherwise the test **FAILS**. A failure is labelled **"FAIL (underpowered)"** wh
 - P3 h63 is underpowered: 7–24% pass rate at κ where median skill ≥ 2%.
 - P3 h21 is adequately powered. It passes 54% at κ = 0.2, rising to 91% at κ = 0.5, conditional on N_ep ≥ 8. QQQ is the weakest asset (13% / 41% at κ = 0.2 / 0.35).
 
-**Proposed primary set (PENDING user approval):**
+**Primary set (approved by the user 2026-12-09, before the real run):**
 - P3 h21 for SPY, QQQ and IWM (3 tests, Holm over 3). Thresholds and other criteria are unchanged.
 - Re-scored from the saved simulations: size is 1/200 any-pass; power is 30% / 74% / 82% / 82% any-pass at κ = 0.1 / 0.2 / 0.35 / 0.5.
 - All other former primary tests become exploratory.
@@ -235,9 +240,8 @@ Then a plain verdict.
 
 | Outcome | Decision |
 |---|---|
-| A **volatility (P3) or drawdown (P2)** primary test passes | The index **may inform position size** for that asset. The verdict states today's M versus B3 forecast |
-| A **tail-quantile (P1)** primary test passes | Treated like drawdown: may inform position size. *P1 was added to the user's rule here; confirm* |
-| Only exploratory results pass | **Monitor, no capital change** |
+| A **primary (P3 h21 volatility)** test passes | The index **may inform position size** for that asset through its vol forecast. The verdict states today's M versus B3 forecast |
+| Only demoted or exploratory results look strong (including any P1 tail-quantile or P2 drawdown result) | **Monitor, no capital change** (user decision 2026-12-09: P1 is monitoring only) |
 | Primary tests fail and are labelled underpowered | **Display as context, claim no edge** |
 | Primary tests fail clearly (not underpowered) | **Drop it from risk decisions** |
 

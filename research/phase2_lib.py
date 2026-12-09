@@ -30,6 +30,7 @@ TESTS = ([("P1", a, h, q) for a in ASSETS for h in (5, 21, 63) for q in (0.05, 0
          + [("P2", a, h, None) for a in ASSETS for h in (21, 63)]
          + [("P3", a, h, None) for a in ASSETS for h in (21, 63)])
 TEST_NAMES = [f"{f} {a} h{h}" + (f" q{q:.2f}" if q else "") for f, a, h, q in TESTS]
+PRIMARY = ("P3 SPY h21", "P3 QQQ h21", "P3 IWM h21")     # approved 2026-12-09 after the power check
 VARIANTS = {
     "V0": dict(train_start="2008-07-02", excl=()),
     "V1": dict(train_start="2011-07-01", excl=()),
@@ -292,9 +293,24 @@ def holm(p):
 
 # ---------------------------------------------------------------- the pass rule
 
-def evaluate(res, sig_pct, null_skills, B_boot, rng, variants=tuple(VARIANTS)):
-    """Apply the spec's pass rule. null_skills: array (n_null, n_tests) of V0 skills under the null generator."""
+def bh(p):
+    p = np.asarray(p); m = len(p); order = np.argsort(p)
+    q = p[order] * m / np.arange(1, m + 1)
+    q = np.minimum.accumulate(q[::-1])[::-1]
+    out = np.empty(m); out[order] = np.minimum(q, 1)
+    return out
+
+
+def evaluate(res, sig_pct, null_skills, B_boot, rng, variants=tuple(VARIANTS), primary=None):
+    """Apply the spec's pass rule. null_skills: array (n_null, n_tests) of V0 skills under the null generator.
+
+    primary=None treats all 30 tests as primary (the design used by the size and power simulations).
+    Otherwise Holm and the MDE use only the named primary tests; the rest are demoted: their p_holm is
+    the BH q-value across the demoted tests and they can never PASS.
+    """
     eps = episodes(sig_pct)
+    is_primary = np.array([primary is None or n in primary for n in TEST_NAMES])
+    m_prim, m_dem = is_primary.sum(), (~is_primary).sum()
     rows = []
     for j, (name, (fam, a, h, q)) in enumerate(zip(TEST_NAMES, TESTS)):
         r0 = res[(name, "V0")]
@@ -308,19 +324,25 @@ def evaluate(res, sig_pct, null_skills, B_boot, rng, variants=tuple(VARIANTS)):
                          ci_block=(np.quantile(bb, .025), np.quantile(bb, .975)),
                          ci_episode=(np.quantile(eb, .025), np.quantile(eb, .975)),
                          p_null=p_null, n_ep=n_episodes(eps, r0["ii"]), n_eff=len(r0["ii"]) / h,
-                         mde=(stats.norm.ppf(1 - 0.05 / len(TESTS)) + stats.norm.ppf(0.8)) * se))
+                         mde=(stats.norm.ppf(1 - 0.05 / (m_prim if is_primary[j] else m_dem))
+                              + stats.norm.ppf(0.8)) * se))
     df = pd.DataFrame(rows)
-    df["p_holm"] = holm(df.p_null)
+    df["role"] = np.where(is_primary, "primary", "demoted")
+    df["p_holm"] = np.nan
+    df.loc[is_primary, "p_holm"] = holm(df.p_null[is_primary])
+    if m_dem:
+        df.loc[~is_primary, "p_holm"] = bh(df.p_null[~is_primary])
     th = df.family.map(THRESH)
     c = pd.DataFrame({
         "c1_effect": df.skill >= th,
-        "c2_holm": df.p_holm < 0.05,
+        "c2_holm": np.where(is_primary, df.p_holm < 0.05, df.p_holm < 0.10),
         "c3_ci": (df.ci_block.str[0] > 0) & (df.ci_episode.str[0] > 0),
         "c4_variants": (df[[f"skill_{v}" for v in variants]] > 0).all(1),
         "c5_episodes": df.n_ep >= 8,
     })
     df = pd.concat([df, c], axis=1)
-    df["pass"] = c.all(1)
+    df["meets_rule"] = c.all(1)
+    df["pass"] = df.meets_rule & is_primary
     df["underpowered"] = ~df["pass"] & (df.ci_block.str[0] <= 0) & (df.ci_block.str[1] >= th)
     return df
 
